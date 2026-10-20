@@ -37,25 +37,34 @@ import numpy as np
 
 from dynanasys.parser import ODESystem, EquationParseError, scan_parameters
 from dynanasys import models
-from dynanasys.runner import AnalysisConfig, run_all, format_equilibria, \
-    kaplan_yorke_dimension, classify_lyapunov, parse_triple_spec, run_all_stochastic
+from dynanasys.runner import AnalysisConfig, run_all, run_all_stochastic, \
+    format_equilibria, kaplan_yorke_dimension, classify_lyapunov, \
+    parse_triple_spec
 from dynanasys import engine
-from dynanasys import fengine, fractional, sde
+from dynanasys import fengine, fractional
 from dynanasys import extra, plotting
 from dynanasys import bifscan, bifpoint           # 周期性分析 · 引擎①②
 from dynanasys import cont                         # 平衡点分支延拓 · 引擎③
-from dynanasys import complexity as _cx            # v3.6 复杂性分析
+from dynanasys import complexity as _cx            # v2.6 复杂性分析
 from dynanasys.runner import export_trajectory_csv, export_poincare_csv, \
     export_lyapunov_csv
 from dynanasys.engine import CancelToken
+from dynanasys.gui_basic import BasicPanel  # 稳定性分析页
+from dynanasys.gui_bifurcation import BifurcationPanel  # 周期性分析页
+from dynanasys.gui_codim import CodimPanel        # 余维分岔页
+from dynanasys.gui_style import StylePanel          # 绘图设置页
+from dynanasys.gui_analysis import AnalysisPanel      # 基础性分析页
+from dynanasys.gui_ext import ExtPanel            # 扩展分析页
+from dynanasys.gui_complexity import ComplexityPanel      # 复杂性分析页
+from dynanasys.gui_homo import HomoPanel           # 同宿/异宿轨检测页
+from dynanasys.gui_pyconsole import PyConsolePanel      # 通用计算页
+from dynanasys.gui_system import SystemPanel           # 系统定义页
 
 APP_TITLE = "DynAnaSys — 动力系统分析系统"
 APP_NAME = "DynAnaSys"          # 正式名称 (Dynamic Analysis System)
 # 版本号单一来源: 直接取包内 __version__, 避免两处各改一次而不同步
 from dynanasys import __version__ as APP_VERSION
 
-DEFAULT_OUTDIR = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "output")
 
 
 def _example_dir():
@@ -70,28 +79,6 @@ def _example_dir():
         base = os.path.dirname(sys.executable)
     d = os.path.join(base, "example")
     return d if os.path.isdir(d) else base
-
-
-# B5/B6 面板的预填示例规格(dynsys13 4.0 专属)
-DDE_EXAMPLE = """\
-# 离散时滞 ODE 规格: ~ 表示时滞量, 全系统共用 tau 行
-# 时滞 logistic: r > pi/(2*tau) 时非零平衡点经时滞 Hopf 失稳(这里 r=2 超临界)
-dx/dt = r*x*(1 - x~)
-tau = 1.0
-r = 2.0
-x(0) = 0.5
-"""
-
-PDE_EXAMPLE = """\
-# PDE-lite 规格(线法): 空间有限差分降维为大型 ODE
-# Fisher-KPP: r > D*|lambda_1| 时零解失稳, 出现非零稳态
-domain: 0, 1
-N: 40
-bc: dirichlet
-param: D = 0.1, r = 1.5
-init: u = sin(pi*x)
-eq: u_t = D*u_xx + r*u*(1-u)
-"""
 
 
 def _style_sample_figs(style, n_series=4):
@@ -139,7 +126,6 @@ class App(tk.Tk):
 
         self._build_menubar()
         self._build_layout()
-        self.on_sys_kind()          # 初始化 α 输入框的禁用态与随机面板隐藏
         self.after(120, self._poll)
         self._log("就绪。可从左上角选择预设系统, 或直接在方程区输入。")
         self._log("方程写法: dx/dt = a*y*z   (也支持 x' = ... 或直接只写右端表达式)")
@@ -284,16 +270,16 @@ class App(tk.Tk):
         nb = ttk.Notebook(left)
         nb.pack(fill=tk.BOTH, expand=True)
         self.nb = nb                    # 供菜单切换页签使用
-        self._build_system_tab(nb)
-        self._build_analysis_tab(nb)
-        self._build_basic_tab(nb)        # 稳定性分析页 (v3.4.2 新增, 位于「基础性分析」之后)
-        self._build_bifurcation_tab(nb)  # 周期性分析页 (v3.5.0 新增, 位于「稳定性分析」之后)
-        self._build_ext_tab(nb)
-        self._build_complexity_tab(nb)   # v3.6: 复杂性分析(置于「绘图设置」之前)
-        self._build_codim_tab(nb)        # 余维分岔 (Tier A, 路线图)
-        self._build_homoclinic_tab(nb)   # 同宿 / 异宿轨检测 (Tier B, 路线图)
-        self._build_style_tab(nb)
-        self._build_pyconsole_tab(nb)    # 通用计算 (Python, 置于「绘图设置」之后)
+        self.sys = SystemPanel(self, nb)
+        self.analysis = AnalysisPanel(self, nb)
+        self.basic = BasicPanel(self, nb)   # 稳定性分析页 (v2.4.2 新增, 位于「基础性分析」之后)
+        self.bif = BifurcationPanel(self, nb)   # 周期性分析页 (v2.5.0 新增, 位于「稳定性分析」之后)
+        self.ext = ExtPanel(self, nb)
+        self.cx = ComplexityPanel(self, nb)
+        self.codim = CodimPanel(self, nb)   # 余维分岔 (Tier A, 路线图)
+        self.homo = HomoPanel(self, nb)   # 同宿 / 异宿轨检测 (Tier B, 路线图)   # v2.6: 复杂性分析(置于「绘图设置」之前)
+        self.style = StylePanel(self, nb)
+        self.pyc = PyConsolePanel(self, nb)   # 通用计算 (Python, 置于「绘图设置」之后)
 
         right = ttk.Frame(paned)
         paned.add(right, weight=1)
@@ -307,386 +293,8 @@ class App(tk.Tk):
         # 初始状态同步: 无图时把"保存所有图片/另存当前图"菜单项与结果区按钮一并置灰
         self._update_save_btn_state()
 
-    # ------------------------------------------------------------------
-    def _build_system_tab(self, nb):
-        f = ttk.Frame(nb, padding=8)
-        nb.add(f, text="系统定义")
-
-        ttk.Label(f, text="微分方程 (每行一个):").pack(anchor=tk.W)
-        self.eq_text = tk.Text(f, height=6, font=("Consolas", 11), wrap=tk.NONE)
-        self.eq_text.pack(fill=tk.X, pady=(0, 6))
-
-        row = ttk.Frame(f)
-        row.pack(fill=tk.X, pady=2)
-        ttk.Label(row, text="变量:").pack(side=tk.LEFT)
-        self.var_var = tk.StringVar(value="x, y, z")
-        ttk.Entry(row, textvariable=self.var_var, width=22).pack(side=tk.LEFT, padx=4)
-        ttk.Button(row, text="识别参数",
-                   command=self.on_identify).pack(side=tk.LEFT, padx=10)
-        ttk.Button(row, text="解析并校验",
-                   command=self.on_parse).pack(side=tk.LEFT)
-
-        # ---- 系统类型(整数阶 / 分数阶 / 随机系统) ----
-        # 三个互斥选项用 Radiobutton 表达; 默认整数阶。
-        # 选中"分数阶"才启用阶数 α 输入框; 选中"随机系统"展开随机专属设置。
-        trow = ttk.Frame(f)
-        trow.pack(fill=tk.X, pady=(8, 0))
-        ttk.Label(trow, text="系统类型:").pack(side=tk.LEFT)
-        # 初值必须是 Radiobutton 的 value("int"), 否则三个按钮都处于
-        # 未选中态(视觉上空白), 虽然走 else 分支行为碰巧正确。
-        self.sys_kind = tk.StringVar(value="int")
-        kinds = [("整数阶", "int"), ("分数阶", "frac"), ("随机系统", "sde")]
-        for text, val in kinds:
-            ttk.Radiobutton(trow, text=text, value=val,
-                            variable=self.sys_kind,
-                            command=self.on_sys_kind).pack(side=tk.LEFT,
-                                                           padx=(6, 0))
-
-        arow = ttk.Frame(f)
-        arow.pack(fill=tk.X, pady=(2, 0))
-        ttk.Label(arow, text="阶数 α:").pack(side=tk.LEFT)
-        self.alpha_var = tk.StringVar(value="1")
-        self.alpha_entry = ttk.Entry(arow, textvariable=self.alpha_var, width=10)
-        self.alpha_entry.pack(side=tk.LEFT, padx=4)
-        self.alpha_hint = ttk.Label(
-            arow,
-            text="(整数阶时忽略。仅分数阶生效: 0<α<1, Caputo 导数。"
-                 "也可直接在方程左端写 D^0.9 x = ...)",
-            foreground="#666")
-        self.alpha_hint.pack(side=tk.LEFT)
-
-        # ---- 随机系统专属设置(默认隐藏) ----
-        self.sde_frame = ttk.LabelFrame(f, text="随机系统设置 (SDE)")
-        self.sde_frame.pack(fill=tk.X, pady=(8, 0))
-        self.sde_frame.pack_forget()          # 初始隐藏
-
-        r1 = ttk.Frame(self.sde_frame)
-        r1.pack(fill=tk.X, pady=2)
-        ttk.Label(r1, text="积分方法:").pack(side=tk.LEFT)
-        self.sd_method_var = tk.StringVar(value="em")
-        self.sd_method_cb = ttk.Combobox(
-            r1, textvariable=self.sd_method_var, width=16, state="readonly",
-            values=("em", "milstein"))
-        self.sd_method_cb.pack(side=tk.LEFT, padx=4)
-        ttk.Label(r1, text="(em=Euler-Maruyama 强阶0.5; "
-                           "milstein=对角乘法噪声 强阶1.0)").pack(side=tk.LEFT)
-
-        r2 = ttk.Frame(self.sde_frame)
-        r2.pack(fill=tk.X, pady=2)
-        ttk.Label(r2, text="MC 轨道数:").pack(side=tk.LEFT)
-        self.sd_nmc_var = tk.StringVar(value="20")
-        ttk.Entry(r2, textvariable=self.sd_nmc_var, width=8).pack(
-            side=tk.LEFT, padx=4)
-        ttk.Label(r2, text="步长 dt:").pack(side=tk.LEFT, padx=(12, 0))
-        self.sd_dt_var = tk.StringVar(value="0.005")
-        ttk.Entry(r2, textvariable=self.sd_dt_var, width=8).pack(
-            side=tk.LEFT, padx=4)
-        ttk.Label(r2, text="随机种子:").pack(side=tk.LEFT, padx=(12, 0))
-        self.sd_seed_var = tk.StringVar(value="20260101")
-        ttk.Entry(r2, textvariable=self.sd_seed_var, width=10).pack(
-            side=tk.LEFT, padx=4)
-
-        ttk.Label(
-            self.sde_frame,
-            text="噪声写在方程右端:  + sigma*dW (加性) / + sigma*x*dW (乘性) / "
-                 "+ s1*dW1 + s2*dW2 (多通道); 圆圈记号 o 或 ∘ 表示 "
-                 "Stratonovich。参数表里的 sigma 即噪声强度。",
-            foreground="#666", wraplength=540, justify=tk.LEFT
-        ).pack(anchor=tk.W, pady=(4, 2))
-
-        ttk.Label(f, text="参数取值:").pack(anchor=tk.W, pady=(8, 0))
-        self.param_frame = ttk.Frame(f)
-        self.param_frame.pack(fill=tk.X)
-
-        icf = ttk.Frame(f)
-        icf.pack(fill=tk.X, pady=(8, 0))
-        ttk.Label(icf, text="初值 (每行一组, 多组则画在一起):").pack(anchor=tk.W)
-        self.ic_text = tk.Text(icf, height=3, font=("Consolas", 11))
-        self.ic_text.pack(fill=tk.X)
-
-        tf = ttk.Frame(f)
-        tf.pack(fill=tk.X, pady=(8, 0))
-        ttk.Label(tf, text="积分时长 T:").pack(side=tk.LEFT)
-        self.t_end_var = tk.StringVar(value="300")
-        ttk.Entry(tf, textvariable=self.t_end_var, width=8).pack(side=tk.LEFT, padx=4)
-        ttk.Label(tf, text="采样点数:").pack(side=tk.LEFT, padx=(12, 0))
-        self.npts_var = tk.StringVar(value="14000")
-        ttk.Entry(tf, textvariable=self.npts_var, width=8).pack(side=tk.LEFT, padx=4)
-        ttk.Label(tf, text="只画时间区间:").pack(side=tk.LEFT, padx=(12, 0))
-        self.plot_t0_var = tk.StringVar(value="")
-        ttk.Entry(tf, textvariable=self.plot_t0_var, width=8).pack(side=tk.LEFT, padx=4)
-        ttk.Label(tf, text="~").pack(side=tk.LEFT)
-        # 结束时间默认跟随积分时长(轨迹的最后一个时间点);
-        # 用户一旦手动改过, 就不再被T 的后续改动覆盖。
-        self.plot_t1_var = tk.StringVar(value=self.t_end_var.get())
-        self._plot_t1_manual = False
-        self._t1_syncing = False          # 程序化回填标记, 防止被当成用户编辑
-        ttk.Entry(tf, textvariable=self.plot_t1_var, width=8).pack(side=tk.LEFT, padx=4)
-        # 时序图纵轴上下留白(比例系数 k, 留白=k*(变量振幅); 默认0=现行方案)
-        yf = ttk.Frame(f)
-        yf.pack(fill=tk.X, pady=(2, 0))
-        ttk.Label(yf, text="时序图上下留白:").pack(side=tk.LEFT)
-        self.ts_ypad_var = tk.StringVar(value="0")
-        ttk.Entry(yf, textvariable=self.ts_ypad_var, width=8).pack(
-            side=tk.LEFT, padx=4)
-        ttk.Label(yf, text="(×振幅, 默认0=现行; 负=裁切)").pack(side=tk.LEFT)
-
-        def _t1_edited(*_a):
-            if not self._t1_syncing:
-                self._plot_t1_manual = True
-
-        def _t_changed(*_a):
-            if not self._plot_t1_manual:
-                self._t1_syncing = True
-                try:
-                    self.plot_t1_var.set(self.t_end_var.get().strip())
-                finally:
-                    self._t1_syncing = False
-
-        self.plot_t1_var.trace_add("write", _t1_edited)
-        self.t_end_var.trace_add("write", _t_changed)
-
- # ---------- 图片尺寸: 长度 / 宽度 / DPI ----------
-        sf = ttk.LabelFrame(f, text="图片尺寸")
-        sf.pack(fill=tk.X, pady=(8, 0))
-        ttk.Label(sf, text="长度:").grid(row=0, column=0, sticky=tk.W, pady=2)
-        self.fig_w_var = tk.StringVar(value="500")
-        ttk.Entry(sf, textvariable=self.fig_w_var, width=7).grid(
-            row=0, column=1, sticky=tk.W, padx=4)
-        ttk.Label(sf, text="宽度:").grid(row=0, column=2, sticky=tk.W,
-                                         padx=(10, 0))
-        self.fig_h_var = tk.StringVar(value="400")
-        ttk.Entry(sf, textvariable=self.fig_h_var, width=7).grid(
-            row=0, column=3, sticky=tk.W, padx=4)
-        ttk.Label(sf, text="DPI:").grid(row=0, column=4, sticky=tk.W,
-                                        padx=(10, 0))
-        self.dpi_var = tk.StringVar(value="300")
-        ttk.Combobox(sf, textvariable=self.dpi_var, width=6,
-                     values=["100", "200", "300", "600"]).grid(
-            row=0, column=5, sticky=tk.W, padx=4)
-        ttk.Label(sf, text="长度/宽度: 版面尺寸(对应 Maple size=[500,400]);\n"
-                           "导出像素 = 尺寸×DPI/100, 如 500×400 @300dpi "
-                           "= 1500×1200 像素",
-                  foreground="#666", justify=tk.LEFT).grid(
-            row=1, column=0, columnspan=6, sticky=tk.W, pady=(2, 0))
-
-
-        nf = ttk.Frame(f)
-        nf.pack(fill=tk.X, pady=(8, 0))
-        ttk.Label(nf, text="模型简介 (保存到模型列表时一并记录, 可选):").pack(
-            anchor=tk.W)
-        self.note_text = tk.Text(nf, height=2, font=("Microsoft YaHei", 10),
-                                 wrap=tk.WORD)
-        self.note_text.pack(fill=tk.X)
-
-        # 底部信息行: 紧跟在「模型简介」下方、高度收窄, 不挤占上方输入区
-        info_row = ttk.Frame(f)
-        info_row.pack(fill=tk.X, pady=(8, 0))
-
-        info_l = ttk.Frame(info_row)
-        info_l.pack(side=tk.LEFT, fill=tk.X)
-        ttk.Label(info_l, text="系统信息:", foreground="#555").pack(anchor=tk.W)
-        self.sys_info = tk.Text(info_l, height=8, width=40,
-                                font=("Consolas", 10),
-                                relief=tk.FLAT, bg="#f6f6f6")
-        self.sys_info.pack(fill=tk.X)
-        self.sys_info.configure(state=tk.DISABLED)
-
-        info_r = ttk.Frame(info_row)
-        info_r.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(8, 0))
-        ttk.Label(info_r, text="分析结果 (解析后自动计算):",
-                  foreground="#555").pack(anchor=tk.W)
-        self.eq_info = tk.Text(info_r, height=8, width=46, font=("Consolas", 10),
-                               relief=tk.FLAT, bg="#f6f6f6", fg="#8a1f1f")
-        self.eq_info.pack(anchor=tk.W)   # 宽度随内容自适应, 不再横向撑满
-        self.eq_info.configure(state=tk.DISABLED)
 
        
-    # ------------------------------------------------------------------
-    def _build_analysis_tab(self, nb):
-        f = ttk.Frame(nb, padding=8)
-        nb.add(f, text="基础性分析")
-
-        # ---------- 分析项目: 左列快速项 / 右列慢速项 ----------
-        box = ttk.LabelFrame(f, text="分析项目")
-        box.pack(fill=tk.X)
-        self.do_time = tk.BooleanVar(value=True)
-        self.do_phase2d = tk.BooleanVar(value=True)
-        self.do_phase3d = tk.BooleanVar(value=True)
-        self.do_poincare = tk.BooleanVar(value=False)
-        self.do_bifurcation = tk.BooleanVar(value=False)
-        self.do_lyapunov = tk.BooleanVar(value=False)
-        fast = [("时序图 x(t)/y(t)/z(t)", self.do_time),
-                ("相平面图 xy/xz/yz", self.do_phase2d),
-                ("三维相图", self.do_phase3d)]
-        slow = [("庞加莱截面 (快速)", self.do_poincare),
-                ("分岔图 (参数扫描, 较慢)", self.do_bifurcation),
-                ("Lyapunov 指数谱 (参数扫描, 最慢)", self.do_lyapunov)]
-        self.cb_fast = []
-        for r in range(3):
-            cb = ttk.Checkbutton(box, text=fast[r][0], variable=fast[r][1])
-            cb.grid(row=r + 1, column=0, sticky=tk.W, padx=(0, 14))
-            self.cb_fast.append(cb)
-            ttk.Checkbutton(box, text=slow[r][0],
-                            variable=slow[r][1]).grid(row=r + 1, column=1,
-                                                      sticky=tk.W)
-        # ---------- 自动保存图片 (移入分析项目, 默认关闭) ----------
-        self.save_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(box, text="运行后自动保存图片（PNG + SVG，存到下方「输出」目录）",
-                        variable=self.save_var).grid(
-            row=0, column=0, columnspan=2, sticky=tk.W, pady=(0, 4))
-
-        # ---------- 三维相图投影选择 (留空 = 全部三三组合) ----------
-        spec_row = ttk.Frame(f)
-        spec_row.pack(fill=tk.X, pady=(4, 0))
-        ttk.Label(spec_row,
-                  text="三维投影 (留空=全部):").pack(side=tk.LEFT)
-        self.phase3d_spec_var = tk.StringVar(value="")
-        ttk.Entry(spec_row, textvariable=self.phase3d_spec_var,
-                  width=26).pack(side=tk.LEFT, padx=(6, 8))
-        ttk.Label(spec_row, foreground="#666",
-                  text="例: x,y,z; x,y,w  (4 维可任选组合)").pack(side=tk.LEFT)
-
-        # ---------- 相图/三维相图 坐标轴范围策略 ----------
-        # 默认"各自自适应": 每个投影图按自己的数据范围定标, 曲线饱满、
-        # 细节清晰。共享同一尺度会使细长投影(退化吸引子)被压成一条线。
-        ax_row = ttk.Frame(f)
-        ax_row.pack(fill=tk.X, pady=(4, 0))
-        ttk.Label(ax_row, text="投影图坐标轴:").pack(side=tk.LEFT)
-        self.share_limits_var = tk.StringVar(value="各自自适应")
-        cb = ttk.Combobox(ax_row, textvariable=self.share_limits_var, width=12,
-                          state="readonly",
-                          values=["各自自适应", "same", "per_var"],
-                          )
-        cb.pack(side=tk.LEFT, padx=(6, 8))
-        # 提示独占一行(换行显示), 不与下拉框挤在同一行
-        ttk.Label(f, foreground="#666",
-                  text="各自自适应=每图按自身数据充满(默认); "
-                       "same=所有投影同一尺度(便于对比); "
-                       "per_var=按变量定标").pack(anchor=tk.W, pady=(2, 0))
-
-        # ---------- 主体两栏: 左=庞加莱·Lyapunov·输出 / 右=分岔·LE定点 ----------
-        body = ttk.Frame(f)
-        body.pack(fill=tk.BOTH, expand=True, pady=(8, 0))
-        leftcol = ttk.Frame(body)
-        leftcol.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, anchor=tk.N)
-        rightcol = ttk.Frame(body)
-        rightcol.pack(side=tk.LEFT, fill=tk.Y, anchor=tk.N, padx=(12, 0))
-
-        # ---------- 庞加莱 (左栏, 原位) ----------
-        pf = ttk.LabelFrame(leftcol, text="庞加莱截面")
-        pf.pack(fill=tk.X)
-        self._grid_row(pf, 0, "截面变量:", "pc_plane",
-                       ["z", "y", "x", "0", "1", "2"], "z", width=8)
-        self._grid_row(pf, 1, "截面值:", "pc_val", None, "0.0", width=8)
-        self._grid_row(pf, 2, "穿越方向:", "pc_dir",
-                       ["up", "down", "both"], "up", width=8)
-        self._grid_row(pf, 3, "记录变量:", "pc_rec",
-                       ["x", "y", "z", "0", "1", "2"], "x", width=8)
-        self._grid_row(pf, 4, "瞬态/采样时长:", "pc_trans", None, "100", width=8,
-                       second_label="", second_key="pc_win", second_default="300")
-        self._grid_row(pf, 5, "步长 dt:", "pc_dt", None, "0.005", width=8)
-        self._grid_row(pf, 6, "显示方式:", "pc_mode",
-                       ["返回映射", "x-y散点"], "返回映射", width=10)
-        # 散点样式: 点型/颜色/大小 (默认与内置值一致, 出图不变)
-        from dynanasys import plotting as _pl
-        self._grid_row(pf, 7, "点型:", "pc_marker",
-                       list(_pl.SCATTER_MARKERS), "点", width=10)
-        ttk.Label(pf, text="颜色:").grid(row=8, column=0, sticky=tk.W, pady=2)
-        self.pc_color_var = tk.StringVar(value="黑")   # 留空 = 跟随配色方案
-        ttk.Combobox(pf, textvariable=self.pc_color_var, width=8,
-                     values=_pl.COMMON_COLORS).grid(row=8, column=1,
-                                                    sticky=tk.W)
-        self._grid_row(pf, 9, "大小:", "pc_size", None, "", width=8)
-        ttk.Label(pf, text="(颜色留空=跟随配色方案, 大小留空=内置默认)",
-                  foreground="#666").grid(row=10, column=0, columnspan=2,
-                                          sticky=tk.W, pady=(2, 0))
-
-        # ---------- 分岔 (右栏) ----------
-        bf = ttk.LabelFrame(rightcol, text="分岔图")
-        bf.pack(fill=tk.X)
-        self._grid_row(bf, 0, "扫描参数:", "bf_param", [], "", width=10)
-        self._grid_row(bf, 1, "范围:", "bf_start", None, "0", width=8,
-                       second_label="到", second_key="bf_end", second_default="6")
-        self._grid_row(bf, 2, "步数:", "bf_steps", None, "200", width=8)
-        self._grid_row(bf, 3, "采样方法:", "bf_method",
-                       ["poincare", "max"], "poincare", width=10)
-        self._grid_row(bf, 4, "初值模式:", "bf_mode",
-                       ["fixed", "continuation"], "fixed", width=14)
-        self._grid_row(bf, 5, "瞬态/采样时长:", "bf_trans", None, "100", width=8,
-                       second_label="", second_key="bf_win", second_default="200")
-        self._grid_row(bf, 6, "步长 dt:", "bf_dt", None, "0.01", width=8)
-        # 散点样式: 点型/颜色/大小 (默认与内置值一致, 出图不变)
-        self._grid_row(bf, 7, "点型:", "bf_marker",
-                       list(_pl.SCATTER_MARKERS), "圆圈", width=10)
-        ttk.Label(bf, text="颜色:").grid(row=8, column=0, sticky=tk.W, pady=2)
-        self.bf_color_var = tk.StringVar(value="黑")   # 留空 = 跟随配色方案
-        ttk.Combobox(bf, textvariable=self.bf_color_var, width=8,
-                     values=_pl.COMMON_COLORS).grid(row=8, column=1,
-                                                    sticky=tk.W)
-        self._grid_row(bf, 9, "大小:", "bf_size", None, "", width=8)
-        # 初值点2 的散点样式 (v3.6.3 新增): 只作用于多初值时的第 2 组曲线,
-        # 且仅手动填写(非空)时生效; 三项都留空 = 沿用初值点1/内置默认
-        ttk.Label(bf, text="点型2:").grid(row=7, column=2, sticky=tk.W,
-                                          padx=(10, 0), pady=2)
-        self.bf_marker2_var = tk.StringVar(value="")   # 留空 = 同初值点1
-        ttk.Combobox(bf, textvariable=self.bf_marker2_var, width=10,
-                     values=list(_pl.SCATTER_MARKERS)).grid(
-            row=7, column=3, sticky=tk.W)
-        ttk.Label(bf, text="颜色2:").grid(row=8, column=2, sticky=tk.W,
-                                          padx=(10, 0), pady=2)
-        self.bf_color2_var = tk.StringVar(value="")    # 留空 = 跟随配色方案
-        ttk.Combobox(bf, textvariable=self.bf_color2_var, width=10,
-                     values=_pl.COMMON_COLORS).grid(row=8, column=3,
-                                                    sticky=tk.W)
-        ttk.Label(bf, text="大小2:").grid(row=9, column=2, sticky=tk.W,
-                                          padx=(10, 0), pady=2)
-        self.bf_size2_var = tk.StringVar(value="")     # 留空 = 内置默认
-        ttk.Entry(bf, textvariable=self.bf_size2_var, width=8).grid(
-            row=9, column=3, sticky=tk.W)
-        # 显示范围(与功率谱的频率/幅值范围同一套做法):
-        # 只裁坐标轴, 扫描与采样照旧跑满全区间 —— 一次计算可反复出不同段位的图
-        self._grid_row(bf, 10, "参数轴显示范围:", "bf_xrange", None, "", width=14)
-        self._grid_row(bf, 11, "记录量显示范围:", "bf_yrange", None, "", width=14)
-        # 提示标签限定换行宽度: 否则长文本以 columnspan=4 横跨网格,
-        # 会把中间/右侧列撑开, 版面松散不紧凑
-        ttk.Label(bf, foreground="#666", wraplength=400,
-                  text="多初值:「初值」框写多行时各扫一遍叠加成一张图; "
-                       "点型2/颜色2/大小2 只作用于第 2 行初值"
-                       "(留空=沿用第 1 组样式)").grid(
-            row=12, column=0, columnspan=4, sticky=tk.W)
-        ttk.Label(bf, foreground="#666", wraplength=400,
-                  text="显示范围形如 起,止(如 2,3); 留空=自适应。它只裁坐标轴, "
-                       "扫描与采样仍跑满全区间, 不影响任何数据点").grid(
-            row=13, column=0, columnspan=4, sticky=tk.W)
-
-        # ---------- Lyapunov (左栏, 庞加莱下方) ----------
-        lf = ttk.LabelFrame(leftcol, text="Lyapunov 指数谱")
-        lf.pack(fill=tk.X, pady=(8, 0))
-        self._grid_row(lf, 0, "扫描参数:", "le_param", [], "", width=10)
-        self._grid_row(lf, 1, "范围:", "le_start", None, "0.5", width=8,
-                       second_label="到", second_key="le_end", second_default="4")
-        self._grid_row(lf, 2, "步数:", "le_steps", None, "60", width=8)
-        self._grid_row(lf, 3, "瞬态:", "le_trans", None, "50", width=8,
-                       second_label="采样时长", second_key="le_win",
-                       second_default="300")
-        self._grid_row(lf, 4, "步长 dt:", "le_dt", None, "0.005", width=8)
-        ttk.Label(lf, text="提示: 步数×采样时长/dt 决定耗时; 先用小步数试跑。",
-                  foreground="#666").grid(row=5, column=0, columnspan=5,
-                                          sticky=tk.W, pady=(2, 0))
-
-        # ---------- 输出 (移入右栏, 接在「分岔图」下方, 即原 Lyapunov 块位置) ----------
-        of = ttk.LabelFrame(rightcol, text="输出")
-        of.pack(fill=tk.X, pady=(8, 0))
-        ttk.Label(of, text="目录:").grid(row=0, column=0, sticky=tk.W)
-        self.outdir_var = tk.StringVar(value=DEFAULT_OUTDIR)
-        ttk.Entry(of, textvariable=self.outdir_var, width=30).grid(
-            row=0, column=1, columnspan=3, sticky=tk.W)
-        ttk.Button(of, text="选择…", command=self.on_pick_outdir).grid(
-            row=0, column=4, sticky=tk.W)
-        ttk.Label(of, text="(导出图片的 长度/宽度/DPI 在「系统定义」页底部设置)",
-                  foreground="#666").grid(row=1, column=0, columnspan=5,
-                                          sticky=tk.W, pady=4)
 
     def _grid_row(self, parent, row, label, key, values, default, width=10,
                   second_label=None, second_key=None, second_default=None,
@@ -717,538 +325,10 @@ class App(tk.Tk):
                 row=row, column=3, sticky=tk.W)
             setattr(self, second_key + "_var", sv)
 
-    # ------------------------------------------------------------------
-    def _build_ext_tab(self, nb):
-        """扩展分析页: 功率谱 / 吸引子盆 / 双参数扫描 / 分形维
 
-        布局(左右两列, 避免功率谱组过高把下方内容挤出可视区):
-          左列 = 功率谱(含逐变量样式/范围) + 双参数扫描
-          右列 = 分形维 + 吸引子盆
-        """
-        from dynanasys import plotting as _pl
-        f = ttk.Frame(nb, padding=8)
-        nb.add(f, text="扩展分析")
-        ttk.Label(f,
-                  text="扩展诊断: 功率谱 / 吸引子盆 / 双参数扫描 / 分形维。"
-                        "勾选后随『运行分析』一起计算, 也可在计算菜单单独运行。",
-                  foreground="#555").pack(anchor=tk.W, pady=(0, 6))
 
-        # ---- 左右两列 ----
-        col_l = ttk.Frame(f)
-        col_l.pack(side=tk.LEFT, fill=tk.BOTH, expand=True, padx=(0, 6))
-        col_r = ttk.Frame(f)
-        col_r.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
-        # ---------- 功率谱 (左列) ----------
-        pw = ttk.LabelFrame(col_l, text="功率谱 / FFT 幅值谱")
-        pw.pack(fill=tk.X, pady=(0, 6))
-        self.do_power = tk.BooleanVar(value=False)
-        ttk.Checkbutton(pw, text="功率谱 (FFT)", variable=self.do_power).grid(
-            row=0, column=0, sticky=tk.W)
-        self._grid_row(pw, 1, "变量(留空=自动; 可填 x,y,z 同图叠加):",
-                       "pw_var", None, "", width=22)
-        # 谱线样式: 每个变量一套「颜色 / 线型 / 粗细」(留空 = 跟随配色方案与线型方案)
-        # 布局: 行 = 颜色 / 线型 / 粗细, 列 = 第 1..3 个变量(列标题随系统变量名更新)
-        sty = ttk.LabelFrame(pw, text="谱线样式 (逐变量, 留空=按配色方案)")
-        sty.grid(row=2, column=0, columnspan=4, sticky=tk.W, pady=(2, 0))
-        self.pw_style_cols = []          # [(StringVar, 第几个变量, 哪个项), ...]
-        for j in range(3):
-            ttk.Label(sty, text="x" if j == 0 else ("y" if j == 1 else "z"),
-                      foreground="#555").grid(row=0, column=1 + j * 3,
-                                               padx=(2, 2))
-        for i, (lab, key) in enumerate((("颜色:", "color"),
-                                        ("线型:", "ls"),
-                                        ("粗细:", "lw"))):
-            ttk.Label(sty, text=lab).grid(row=i + 1, column=0, sticky=tk.W)
-            for j in range(3):
-                v = tk.StringVar(value="")
-                if key == "lw":
-                    w = ttk.Entry(sty, textvariable=v, width=5)
-                else:
-                    vals = (_pl.COMMON_COLORS if key == "color"
-                            else [""] + list(_pl.SINGLE_LINESTYLES))
-                    w = ttk.Combobox(sty, textvariable=v, width=8, values=vals)
-                w.grid(row=i + 1, column=1 + j * 3, padx=(2, 4))
-                self.pw_style_cols.append((v, j, key))
-        ttk.Label(sty, foreground="#666",
-                  text="按『变量』框的填写顺序对应; 留空的那几项走配色方案/线型方案").grid(
-            row=4, column=0, columnspan=10, sticky=tk.W)
-        # 坐标范围: 频率 / 幅值 (留空 = 自适应, 与旧版一致)
-        self._grid_row(pw, 3, "频率范围 fmin,fmax:", "pw_xrange",
-                       None, "", width=14)
-        self._grid_row(pw, 4, "幅值范围 amin,amax:", "pw_yrange",
-                       None, "", width=14)
-        ttk.Label(pw, foreground="#666",
-                  text="自动去均值 + Hann 窗, 主频单位 Hz; 多变量同图叠加时"
-                       "按配色方案循环取色并加图例").grid(
-            row=5, column=0, columnspan=4, sticky=tk.W)
 
-        bx = ttk.LabelFrame(col_r, text="分形维 (盒计数法)")
-        bx.pack(fill=tk.X, pady=(0, 6))
-        self.do_boxdim = tk.BooleanVar(value=False)
-        ttk.Checkbutton(bx, text="分形维 (盒计数)", variable=self.do_boxdim).grid(
-            row=0, column=0, sticky=tk.W)
-        self._grid_row(bx, 1, "变量(留空=全部):", "boxdim_vars", None, "", width=10)
-        self._grid_row(bx, 2, "尺度档数:", "boxdim_nsizes", None, "14", width=6)
-        self._grid_row(bx, 3, "饱和剔除阈值:", "boxdim_sat", None, "0.35", width=6)
-        ttk.Label(bx, foreground="#666",
-                  text="D=log N(ε)/log(1/ε); 自动剔除饱和尺度").grid(
-            row=4, column=0, columnspan=4, sticky=tk.W)
-
-        # ---------- 吸引子盆 (右列) ----------
-        bn = ttk.LabelFrame(col_r, text="吸引子盆 (basin of attraction)")
-        bn.pack(fill=tk.X, pady=(0, 6))
-        self.do_basin = tk.BooleanVar(value=False)
-        ttk.Checkbutton(bn, text="吸引子盆", variable=self.do_basin).grid(
-            row=0, column=0, sticky=tk.W)
-        self._grid_row(bn, 1, "平面变量(逗号):", "basin_plane", None, "x,y", width=8)
-        self._grid_row(bn, 2, "网格 Nx,Ny:", "basin_nx", None, "150", width=6,
-                       second_label=",", second_key="basin_ny",
-                       second_default="150")
-        self._grid_row(bn, 3, "范围 xmin,xmax,ymin,ymax:", "basin_range",
-                       None, "-3,3,-3,3", width=18)
-        self._grid_row(bn, 4, "瞬态/采样时长:", "basin_ttrans", None, "20", width=8,
-                       second_label="", second_key="basin_tend",
-                       second_default="60")
-        self._grid_row(bn, 5, "步长 dt:", "basin_dt", None, "0.005", width=8)
-        ttk.Label(bn, foreground="#666",
-                  text="终态归属最近平衡点; 未收敛者归为『标签外』(多为周期/混沌吸引子)").grid(
-            row=6, column=0, columnspan=4, sticky=tk.W)
-
-        # ---------- 双参数扫描 (左列, 功率谱下方) ----------
-        sc = ttk.LabelFrame(col_l, text="双参数扫描 (参数平面)")
-        sc.pack(fill=tk.X, pady=(0, 6))
-        self.do_scan2d = tk.BooleanVar(value=False)
-        ttk.Checkbutton(sc, text="双参数扫描", variable=self.do_scan2d).grid(
-            row=0, column=0, sticky=tk.W)
-        self._grid_row(sc, 1, "参数1:", "scan_p1", None, "", width=8,
-                       second_label="参数2:", second_key="scan_p2")
-        self._grid_row(sc, 2, "范围1 起,止:", "scan_v1", None, "0,6", width=12,
-                       second_label="范围2 起,止:", second_key="scan_v2",
-                       second_default="0,6")
-        self._grid_row(sc, 3, "指标:", "scan_metric",
-                       ["le1", "record"], "le1", width=8)
-        self._grid_row(sc, 4, "网格 N1,N2:", "scan_n1", None, "40", width=6,
-                       second_label=",", second_key="scan_n2",
-                       second_default="40")
-        self._grid_row(sc, 5, "瞬态/采样时长:", "scan_ttrans", None, "40", width=8,
-                       second_label="", second_key="scan_twin",
-                       second_default="80")
-        self._grid_row(sc, 6, "步长 dt:", "scan_dt", None, "0.01", width=8)
-        self._grid_row(sc, 7, "记录变量:", "scan_record", None, "", width=8)
-        self._grid_row(sc, 8, "截面变量/值:", "scan_plane", None, "z", width=6,
-                       second_label="", second_key="scan_plane_val",
-                       second_default="0")
-        self._grid_row(sc, 9, "穿越方向:", "scan_dir",
-                       ["up", "down", "both"], "up", width=8)
-        # v1.5.2: 参数平面负/正两块**色区**的颜色 (不是坐标轴 —— 参数平面
-        # 画面主体就是指标热图, 用户要定制的是"混沌区显什么色、周期区显
-        # 什么色")。下拉列表复用 plotting.COMMON_COLORS, 与庞加莱/分岔/
-        # 功率谱的颜色框同一份数据, 改一处全局同步。
-        # 两端都留空 = 用内置色标(RdBu_r 蓝-白-红), 出图与旧版一致。
-        from dynanasys import plotting as _pl
-        ttk.Label(sc, text="负值区颜色:").grid(row=10, column=0,
-                                                sticky=tk.W, pady=2)
-        self.pl_neg_color_var = tk.StringVar(value="")
-        self.pl_neg_color_cb = ttk.Combobox(
-            sc, textvariable=self.pl_neg_color_var, width=8,
-            values=_pl.COMMON_COLORS, name="pl_neg_color_cb")
-        self.pl_neg_color_cb.grid(row=10, column=1, sticky=tk.W)
-        ttk.Label(sc, text="正值区颜色:").grid(row=10, column=2,
-                                                sticky=tk.W, pady=2)
-        self.pl_pos_color_var = tk.StringVar(value="")
-        self.pl_pos_color_cb = ttk.Combobox(
-            sc, textvariable=self.pl_pos_color_var, width=8,
-            values=_pl.COMMON_COLORS, name="pl_pos_color_cb")
-        self.pl_pos_color_cb.grid(row=10, column=3, sticky=tk.W)
-        # 指标说明分两行显示
-        ttk.Label(sc, foreground="#666",
-                  text="le1=最大 Lyapunov 指数平面(红>0 即混沌; "
-                       "贴 0 线即周期运动/极限环, 非收敛);").grid(
-            row=11, column=0, columnspan=4, sticky=tk.W)
-        ttk.Label(sc, foreground="#666",
-                  text="record=某变量截面/极值均值(分岔带); "
-                       "色区颜色留空=内置色标").grid(
-            row=12, column=0, columnspan=4, sticky=tk.W)
-
-    # ==================================================================
-    # v1.2: 「绘图设置」页签
-    # ==================================================================
-    # ==================================================================
-    # v3.6: 「复杂性分析」页签
-    # ==================================================================
-    def _build_complexity_tab(self, nb):
-        """复杂性分析页: 信息论复杂度族 + 拓扑熵专线
-
-        数据源: 变量 x(t) 轨迹(去瞬态) 或 庞加莱返回映射; 后者额外给出
-        拓扑熵 h_top = ln ρ(T)(符号动力学 → 转移矩阵 → 邻接谱半径)。
-        可选参数扫描: 沿某参数扫指标, 画 指标-参数 曲线。
-        结果: 指标表(页内) + 共享结果区的 C-H 平面 / 指标-参数曲线。
-        """
-        from dynanasys import plotting as _pl
-        f = ttk.Frame(nb, padding=8)
-        nb.add(f, text="复杂性分析")
-        ttk.Label(f,
-                  text="信息论复杂度: Shannon / 排列熵 PE / 样本熵 SampEn / "
-                        "近似熵 ApEn / 统计复杂度 C_JS / LZ 复杂度; "
-                        "庞加莱源额外给出拓扑熵 h_top。",
-                  foreground="#555").pack(anchor=tk.W)
-        ttk.Label(f,
-                  text="可随『运行分析』一起算, 也可在本页单独运行。",
-                  foreground="#555").pack(anchor=tk.W, pady=(0, 6))
-
-        # ---------- 数据源 ----------
-        src = ttk.LabelFrame(f, text="数据源")
-        src.pack(fill=tk.X, pady=(0, 6))
-        self._grid_row(src, 0, "数据源:", "cx_source",
-                       ["变量 x(t)", "庞加莱返回映射"], "变量 x(t)", width=16)
-        self._grid_row(src, 1, "变量(数据源=变量):", "cx_var",
-                       None, "", width=10)
-        ttk.Label(src, foreground="#666",
-                  text="变量名或下标(0..n-1); 留空=首个变量").grid(
-            row=1, column=2, columnspan=2, sticky=tk.W)
-        # 庞加莱设置
-        pset = ttk.LabelFrame(src, text="庞加莱设置 (数据源=庞加莱时生效)")
-        pset.grid(row=2, column=0, columnspan=4, sticky=tk.W, pady=(2, 0))
-        self._grid_row(pset, 0, "截面变量:", "cx_pc_var", None, "z", width=6,
-                       second_label="截面值:", second_key="cx_pc_val",
-                       second_default="0")
-        self._grid_row(pset, 1, "穿越方向:", "cx_pc_dir",
-                       ["up", "down", "both"], "up", width=8,
-                       second_label="分区数 n_part:",
-                       second_key="cx_npart", second_default="2")
-        self._grid_row(pset, 2, "符号轴 axis:", "cx_sym_axis", None, "0", width=6)
-
-        # ---------- 积分设置 ----------
-        integ = ttk.LabelFrame(f, text="积分 / 采样设置")
-        integ.pack(fill=tk.X, pady=(0, 6))
-        self._grid_row(integ, 0, "瞬态时长:", "cx_ttrans", None, "50",
-                       width=8, second_label="采样时长:",
-                       second_key="cx_twin", second_default="300")
-        self._grid_row(integ, 1, "步长 dt:", "cx_dt", None, "0.005", width=8)
-
-        # ---------- 嵌入参数 ----------
-        emb = ttk.LabelFrame(f, text="嵌入参数 (仅信息论族)")
-        emb.pack(fill=tk.X, pady=(0, 6))
-        self.cx_auto = tk.BooleanVar(value=False)
-        ttk.Checkbutton(emb, text="自动选取 m/τ (互信息+假近邻)",
-                        variable=self.cx_auto).grid(
-            row=0, column=0, sticky=tk.W)
-        self._grid_row(emb, 1, "嵌入维 m:", "cx_m", None, "3", width=6,
-                       second_label="时延 τ:", second_key="cx_tau",
-                       second_default="1")
-        self._grid_row(emb, 2, "SampEn/ApEn 容差 r (空=0.2σ):",
-                       "cx_r", None, "", width=10)
-
-        # ---------- 指标 ----------
-        met = ttk.LabelFrame(f, text="指标 (勾选要计算的项)")
-        met.pack(fill=tk.X, pady=(0, 6))
-        self.cx_shannon = tk.BooleanVar(value=True)
-        self.cx_pe = tk.BooleanVar(value=True)
-        self.cx_sampen = tk.BooleanVar(value=False)
-        self.cx_apen = tk.BooleanVar(value=False)
-        self.cx_cjs = tk.BooleanVar(value=True)
-        self.cx_lz = tk.BooleanVar(value=True)
-        self.cx_htop = tk.BooleanVar(value=False)
-        for j, (lab, var) in enumerate(
-                (("Shannon 熵", self.cx_shannon),
-                 ("排列熵 PE", self.cx_pe),
-                 ("样本熵 SampEn", self.cx_sampen),
-                 ("近似熵 ApEn", self.cx_apen),
-                 ("统计复杂度 C_JS", self.cx_cjs),
-                 ("LZ 复杂度", self.cx_lz),
-                 ("拓扑熵 h_top (庞加莱)", self.cx_htop))):
-            ttk.Checkbutton(met, text=lab, variable=var).grid(
-                row=j // 4, column=j % 4, sticky=tk.W, padx=(0, 12))
-
-        # ---------- 参数扫描 ----------
-        scf = ttk.LabelFrame(f, text="参数扫描 (可选, 画 指标-参数 曲线)")
-        scf.pack(fill=tk.X, pady=(0, 6))
-        self.cx_scan = tk.BooleanVar(value=False)
-        ttk.Checkbutton(scf, text="启用参数扫描",
-                        variable=self.cx_scan).grid(
-            row=0, column=0, sticky=tk.W)
-        self._grid_row(scf, 1, "扫描参数:", "cx_scan_param", None, "", width=8)
-        ttk.Label(scf, text="指标:").grid(row=1, column=2, sticky=tk.W,
-                                          padx=(10, 0))
-        self.cx_scan_metric_var = tk.StringVar(value="pe")
-        self.cx_scan_metric_cb = ttk.Combobox(
-            scf, textvariable=self.cx_scan_metric_var,
-            values=["pe", "shannon", "sampen", "apen", "cjs", "lz"],
-            width=8, state="readonly")
-        self.cx_scan_metric_cb.grid(row=1, column=3, sticky=tk.W)
-        self._grid_row(scf, 2, "范围 起,止:", "cx_scan_range", None, "0,6",
-                       width=12, second_label="网格数:",
-                       second_key="cx_scan_n", second_default="40")
-
-        # ---------- 混沌量化补强 (B8) ----------
-        b8 = ttk.LabelFrame(f, text="混沌量化补强 (B8): 关联维 D₂ / 0-1 混沌检验 / 替代数据")
-        b8.pack(fill=tk.X, pady=(0, 6))
-        self._grid_row(b8, 0, "关联维 m_max:", "cx_d2_mmax", None, "12", width=6,
-                       second_label="替代数据 n_sur:",
-                       second_key="cx_sur_n", second_default="19")
-        b8bar = ttk.Frame(b8)
-        b8bar.grid(row=1, column=0, columnspan=4, sticky=tk.W, pady=(2, 0))
-        ttk.Button(b8bar, text="关联维 D₂ (B8)", width=14,
-                   command=lambda: self.on_cx_extra_run("d2")).pack(
-            side=tk.LEFT, padx=(0, 6))
-        ttk.Button(b8bar, text="0-1 混沌检验 (B8)", width=14,
-                   command=lambda: self.on_cx_extra_run("test01")).pack(
-            side=tk.LEFT, padx=(0, 6))
-        ttk.Button(b8bar, text="替代数据检验 (B8)", width=14,
-                   command=lambda: self.on_cx_extra_run("surrogate")).pack(
-            side=tk.LEFT)
-
-        # ---------- 按钮 ----------
-        bar = ttk.Frame(f)
-        bar.pack(fill=tk.X, pady=(4, 2))
-        self.cx_run_btn = ttk.Button(bar, text="运行复杂性分析", width=16,
-                                     command=self.on_complexity_run)
-        self.cx_run_btn.pack(side=tk.LEFT, padx=(0, 6))
-        self.cx_stop_btn = ttk.Button(bar, text="中止", width=8,
-                                      command=self.on_stop,
-                                      state=tk.DISABLED)
-        self.cx_stop_btn.pack(side=tk.LEFT)
-
-        # ---------- 结果文本 ----------
-        from tkinter.scrolledtext import ScrolledText
-        self.cx_result = ScrolledText(f, height=14, font=("Consolas", 10))
-        self.cx_result.pack(fill=tk.BOTH, expand=True, pady=(4, 0))
-        self.cx_result.configure(state=tk.DISABLED)
-
-    # ------------------------------------------------------------------
-    def _collect_complexity_config(self):
-        """收集复杂性分析页的设置 -> dict; 非法输入返回 None(已弹窗)"""
-        def num(key, default):
-            try:
-                return float(getattr(self, key + "_var").get())
-            except Exception:
-                return default
-
-        try:
-            t_trans = num("cx_ttrans", 50.0)
-            t_win = num("cx_twin", 300.0)
-            dt = num("cx_dt", 0.005)
-            if t_trans < 0 or t_win <= 0 or dt <= 0:
-                raise ValueError("瞬态/采样时长与步长必须为正数")
-            m = int(round(num("cx_m", 3)))
-            tau = int(round(num("cx_tau", 1)))
-            if m < 2:
-                m = 2
-            if tau < 1:
-                tau = 1
-            npart = int(round(num("cx_npart", 2)))
-            if npart < 2:
-                npart = 2
-            r = num("cx_r", 0.0)
-            r = r if r > 0 else None
-        except ValueError as exc:
-            messagebox.showerror("设置错误", str(exc))
-            return None
-
-        source = self.cx_source_var.get()
-        var = self.cx_var_var.get().strip()
-        if source.startswith("变量") and not var:
-            var = self.var_list[0] if self.var_list else "0"
-        cfg = {
-            "source": "var" if source.startswith("变量") else "poincare",
-            "var": var,
-            "pc_var": self.cx_pc_var_var.get().strip() or None,
-            "pc_val": num("cx_pc_val", 0.0),
-            "pc_dir": self.cx_pc_dir_var.get(),
-            "sym_axis": int(round(num("cx_sym_axis", 0))),
-            "npart": npart,
-            "t_trans": t_trans, "t_win": t_win, "dt": dt,
-            "m": m, "tau": tau, "auto": self.cx_auto.get(), "r": r,
-            "shannon": self.cx_shannon.get(), "pe": self.cx_pe.get(),
-            "sampen": self.cx_sampen.get(), "apen": self.cx_apen.get(),
-            "cjs": self.cx_cjs.get(), "lz": self.cx_lz.get(),
-            "htop": self.cx_htop.get(),
-            "scan": self.cx_scan.get(),
-        }
-        if cfg["scan"]:
-            pname = self.cx_scan_param_var.get().strip()
-            if not pname:
-                messagebox.showerror("设置错误", "请填写扫描参数名")
-                return None
-            if self.system is None or pname not in self.system.param_names:
-                avail = list(self.system.param_names) if self.system else []
-                messagebox.showerror(
-                    "设置错误",
-                    f"扫描参数 {pname!r} 不在系统参数 {avail} 中")
-                return None
-            try:
-                lo, hi = (float(x) for x in
-                          self.cx_scan_range_var.get().split(","))
-                n = int(round(float(self.cx_scan_n_var.get())))
-            except Exception:
-                messagebox.showerror("设置错误", "扫描范围/网格数格式错误")
-                return None
-            if lo >= hi or n < 2:
-                messagebox.showerror("设置错误",
-                                     "扫描范围需 起<止, 网格数≥2")
-                return None
-            cfg["scan_param"] = pname
-            cfg["scan_range"] = (lo, hi)
-            cfg["scan_n"] = n
-            cfg["scan_metric"] = self.cx_scan_metric_var.get()
-        # 拓扑熵需要庞加莱源
-        if cfg["htop"] and cfg["source"] != "poincare":
-            messagebox.showwarning("提示",
-                "拓扑熵 h_top 需要『庞加莱返回映射』数据源, 已忽略该项")
-            cfg["htop"] = False
-        return cfg
-
-    # ------------------------------------------------------------------
-    def on_complexity_run(self):
-        """复杂性分析: 解析系统后启后台线程(复用 self.worker/self.token)"""
-        if not self._require_idle():
-            return
-        system = self.on_parse()
-        if system is None:
-            return
-        cfg = self._collect_complexity_config()
-        if cfg is None:
-            return
-        self.token = CancelToken()
-        self.token.set_progress_cb(
-            lambda frac, msg: self.msgq.put(("progress", frac, msg)))
-        self._set_running(True)
-        self.cx_run_btn.configure(state=tk.DISABLED)
-        self.cx_stop_btn.configure(state=tk.NORMAL)
-        self.prog["value"] = 0
-        self.prog_lbl.configure(text="复杂性分析计算中 …")
-        self._log("=" * 60)
-        self._log("[复杂性分析] 开始计算 …")
-        self.worker = threading.Thread(
-            target=self._run_complexity, args=(system, cfg), daemon=True)
-        self.worker.start()
-
-    # ------------------------------------------------------------------
-    def _run_complexity(self, system, cfg):
-        """后台线程: 单点指标 或 参数扫描, 结果经 msgq 回传 UI"""
-        import math
-        dim = system.dim
-        ic_list = self._get_ic_list()
-        ic = ic_list[0]
-        t_trans = cfg["t_trans"]
-        t_win = cfg["t_win"]
-        dt = cfg["dt"]
-        t_end = t_trans + t_win
-        src = cfg["source"]
-        vname = cfg["var"]
-        if vname in system.variables:
-            vidx = system.variables.index(vname)
-        elif vname.isdigit() and 0 <= int(vname) < dim:
-            vidx = int(vname)
-        else:
-            vidx = 0
-
-        def series_factory(override=None):
-            if override is None:
-                sys2 = system
-            else:
-                # system.exprs 中是 sympy 表达式对象, 不能用 ODESystem(...) 重建
-                # 系统(会触发 str(e).strip() -> AttributeError)。直接就地覆写参数
-                # 即可, 积分器每次都重读 system.params。
-                system.params[cfg["scan_param"]] = float(override)
-                sys2 = system
-            if src == "var":
-                t, traj = engine.simulate(sys2, ic, t_end, dt=dt)
-                mask = t >= t_trans
-                return np.asarray(traj[vidx][mask], float)
-            vals, _info = engine.poincare_section(
-                sys2, ic, t_trans, t_win, dt,
-                plane_var=cfg["pc_var"], plane_val=cfg["pc_val"],
-                direction=cfg["pc_dir"], record_var=None)
-            return np.asarray(vals, float)
-
-        try:
-            metrics = [k for k, on in
-                       (("shannon", cfg["shannon"]), ("pe", cfg["pe"]),
-                        ("sampen", cfg["sampen"]), ("apen", cfg["apen"]),
-                        ("cjs", cfg["cjs"]), ("lz", cfg["lz"])) if on]
-            if not metrics:
-                metrics = ["pe"]
-            m = None if cfg["auto"] else cfg["m"]
-            tau = 1 if cfg["auto"] else cfg["tau"]
-            r = cfg["r"]
-
-            # ---- 参数扫描分支 ----
-            if cfg["scan"]:
-                lo, hi = cfg["scan_range"]
-                n = cfg["scan_n"]
-                pvals = np.linspace(lo, hi, n)
-                pv, vals, ns = _cx.scan_complexity(
-                    series_factory, pvals, metric=cfg["scan_metric"],
-                    m=cfg["m"], tau=cfg["tau"], r=r)
-                fig = _cx.plot_metric_scan(
-                    pv, vals, cfg["scan_metric"], pname=cfg["scan_param"])
-                finite = vals[np.isfinite(vals)]
-                lines = [f"参数扫描: {cfg['scan_param']} ∈ [{lo:g}, {hi:g}], "
-                         f"网格 N={n}",
-                         f"指标: {cfg['scan_metric']}   m={cfg['m']} τ="
-                         f"{cfg['tau']}"]
-                if finite.size:
-                    lines.append(
-                        f"范围: [{finite.min():.4g}, {finite.max():.4g}]  "
-                        f"均值 {finite.mean():.4g}")
-                    d = np.diff(finite)
-                    lines.append(f"相邻变化 max|Δ| = {np.nanmax(np.abs(d)):.4g}")
-                lines.append("-" * 52)
-                lines.append("（在右侧结果区查看 指标-参数 曲线）")
-                self.msgq.put(("complexscan", [("指标-参数曲线", fig)],
-                               "\n".join(lines)))
-                return
-
-            # ---- 单点分析分支 ----
-            x = series_factory()
-            if x.size < 10:
-                self.msgq.put(("complexity", [],
-                               "[错误] 序列过短(去瞬态后点数 < 10), "
-                               "请增大采样时长或减小瞬态"))
-                return
-            self.msgq.put(("progress", 0.3, "计算信息论指标 …"))
-            res = _cx.complexity_profile(
-                x, m, tau, r, metrics=metrics, auto=cfg["auto"])
-            # 拓扑熵专线
-            if cfg["htop"] and src == "poincare":
-                self.msgq.put(("progress", 0.7, "计算拓扑熵 …"))
-                _vals, info = engine.poincare_section(
-                    system, ic, t_trans, t_win, dt,
-                    plane_var=cfg["pc_var"], plane_val=cfg["pc_val"],
-                    direction=cfg["pc_dir"], record_var=None)
-                pts = np.asarray(info.get("pts"), float)
-                if pts.size and pts.ndim == 2:
-                    sym = _cx.symbolize_poincare(
-                        pts, axis=cfg["sym_axis"], n_part=cfg["npart"])
-                    T = _cx.transition_matrix(sym, cfg["npart"])
-                    htop = _cx.topological_entropy(T)
-                    res["h_top"] = float(htop)
-                    res["n_part"] = int(cfg["npart"])
-                    res["n_sym"] = int(len(np.unique(sym)))
-            report = _cx.format_complexity_report(
-                res, cfg={
-                    "source": (("变量 " + cfg["var"]) if src == "var"
-                               else "庞加莱返回映射"),
-                    "auto": cfg["auto"]})
-            figs = []
-            if "pe" in res and "cjs_C" in res:
-                pe = res["pe"]
-                pe_v = 0.0 if (isinstance(pe, float) and math.isnan(pe)) else pe
-                rec = [{"pe_norm": float(pe_v), "C": float(res["cjs_C"]),
-                        "label": "current", "category": self._cx_category(res)}]
-                figs.append(("C-H 复杂度-熵平面", _cx.plot_ch_plane(rec)))
-            self.msgq.put(("complexity", figs, report))
-        except RuntimeError as exc:
-            if "中止" in str(exc):
-                self.msgq.put(("complexity", [], "[已中止] 复杂性分析"))
-            else:
-                self.msgq.put(("complexity", [], f"[错误] {exc}"))
-        except Exception as exc:
-            import traceback
-            self.msgq.put(("complexity", [],
-                           "[错误] " + traceback.format_exc(limit=3)))
 
     # ------------------------------------------------------------------
     def on_cx_extra_run(self, kind):
@@ -1258,15 +338,15 @@ class App(tk.Tk):
         system = self.on_parse()
         if system is None:
             return
-        cfg = self._collect_complexity_config()
+        cfg = self.cx.collect_config()
         if cfg is None:
             return
         self.token = CancelToken()
         self.token.set_progress_cb(
             lambda frac, msg: self.msgq.put(("progress", frac, msg)))
         self._set_running(True)
-        self.cx_run_btn.configure(state=tk.DISABLED)
-        self.cx_stop_btn.configure(state=tk.NORMAL)
+        self.cx.cx_run_btn.configure(state=tk.DISABLED)
+        self.cx.cx_stop_btn.configure(state=tk.NORMAL)
         self.prog["value"] = 0
         self.prog_lbl.configure(text="混沌量化补强计算中 …")
         self._log("=" * 60)
@@ -1363,19 +443,6 @@ class App(tk.Tk):
             self.msgq.put(("complexity", [],
                            "[错误] " + traceback.format_exc(limit=3)))
 
-    # ------------------------------------------------------------------
-    def _cx_category(self, res):
-        """按 PE / LZ 粗判 C-H 平面着色类别"""
-        import math
-        pe = res.get("pe")
-        lz = res.get("lz")
-        if pe is None or (isinstance(pe, float) and math.isnan(pe)):
-            return "chaos"
-        if pe > 0.85 and (lz is None or lz > 1.2):
-            return "random"
-        if pe < 0.35:
-            return "period"
-        return "chaos"
 
     def _append_cx_figs(self, figs):
         """把复杂性分析产出的图追加进共享结果区(标题列表 + 预览)
@@ -1393,11 +460,6 @@ class App(tk.Tk):
             self.fig_list.selection_set(len(self.figs) - len(figs))
             self.on_select_fig()
 
-    def _set_complexity_result(self, txt):
-        self.cx_result.configure(state=tk.NORMAL)
-        self.cx_result.delete("1.0", tk.END)
-        self.cx_result.insert("1.0", txt)
-        self.cx_result.configure(state=tk.DISABLED)
 
     # ==================================================================
     # 余维分岔 / 同宿 · 异宿 页签（路线图 · 对应增强计划 Tier A / Tier B）
@@ -1423,1797 +485,58 @@ class App(tk.Tk):
             ttk.Label(row, text="    状态: ", foreground="#666").pack(side=tk.LEFT)
             ttk.Label(row, text=status, foreground="#b71c1c").pack(side=tk.LEFT)
 
-    def _build_codim_tab(self, nb):
-        """余维分岔页签 (Tier A)
 
-        A1 FDE 严格延续（Keller 伪弧长 + 牛顿校正, α 分岔曲线）、
-        A2 随机分岔（D/P-bifurcation，见页内可算面板）、
-        A3 正规型系数（Hopf 一阶 Lyapunov 系数 l1）与
-        A4 余维-2 分岔检测（cusp / Takens–Bogdanov / 广义 Hopf）均为
-        **已实现**的可算功能。
-        """
-        f = ttk.Frame(nb, padding=8)
-        nb.add(f, text="余维分岔")
-        ttk.Label(
-            f,
-            text="Tier A 增强。A1 沿参数严格延拓平衡点分支并定位折点 / 分支点 / "
-                 "Hopf 点 / α 分岔点；A3 计算 Hopf 点的一阶 Lyapunov 系数 l1 并自动判定"
-                 "超/亚临界；A4 在双参数平面网格扫描 cusp / Takens–Bogdanov /"
-                 "广义 Hopf 余维-2 分岔点。请先在『建模』页解析系统，再回到本页"
-                 "选择分岔参数并计算。",
-            foreground="#555", justify=tk.LEFT, wraplength=620
-        ).pack(anchor=tk.W, pady=(0, 8))
 
-        # ---------------- A1 · FDE 严格延续 ----------------
-        a1 = ttk.LabelFrame(f, text="A1 · FDE 严格延续（α 分岔预测–校正延续）"
-                                    "（分数阶版本 · 已实现）")
-        a1.pack(fill=tk.X, pady=(0, 6))
-        ttk.Label(
-            a1,
-            text="Caputo 平衡点条件 f(x*,μ)=0 与 α 无关，故用 Keller 伪弧长延拓"
-                 "沿 (μ,x) 严格追踪分支（可越过折点），逐点按 Matignon 判据"
-                 "|arg λ| > απ/2 算临界阶数 α*(μ) = min 2|arg λ|/π。"
-                 "折点 / 分支点 / Hopf 点(α*=1) / α 分岔点(α*(μ)=α) 均用 Illinois "
-                 "假位法在弧长上精确定位，替代几何采样式 α 扫描。",
-            foreground="#333", justify=tk.LEFT, wraplength=600
-        ).pack(anchor=tk.W, padx=6, pady=(3, 0))
-        self.cont_p_var = tk.StringVar()
-        self.cont_r_var = tk.StringVar()
-        self.cont_guess_var = tk.StringVar()
-        self.cont_ds_var = tk.StringVar(value="0.05")
-        self.cont_alpha_var = tk.StringVar()
-        r1 = ttk.Frame(a1)
-        r1.pack(anchor=tk.W, padx=6, pady=6)
-        ttk.Label(r1, text="延续参数:").pack(side=tk.LEFT)
-        self.cont_p_cb = ttk.Combobox(r1, textvariable=self.cont_p_var,
-                                      width=12, state="readonly")
-        self.cont_p_cb.pack(side=tk.LEFT, padx=(2, 10))
-        ttk.Label(r1, text="范围(起,终):").pack(side=tk.LEFT)
-        ttk.Entry(r1, textvariable=self.cont_r_var, width=14).pack(
-            side=tk.LEFT, padx=(2, 10))
-        ttk.Label(r1, text="弧长步长 ds:").pack(side=tk.LEFT)
-        ttk.Entry(r1, textvariable=self.cont_ds_var, width=7).pack(
-            side=tk.LEFT, padx=(2, 10))
-        ttk.Label(r1, text="阶数 α(空=系统):").pack(side=tk.LEFT)
-        ttk.Entry(r1, textvariable=self.cont_alpha_var, width=6).pack(
-            side=tk.LEFT, padx=(2, 10))
-        r2 = ttk.Frame(a1)
-        r2.pack(anchor=tk.W, padx=6, pady=(0, 6))
-        ttk.Label(r2, text="平衡点初值(可空):").pack(side=tk.LEFT)
-        ttk.Entry(r2, textvariable=self.cont_guess_var, width=22).pack(
-            side=tk.LEFT, padx=(2, 10))
-        self.cont_run_btn = ttk.Button(r2, text="开始延拓", width=11,
-                                       command=self.on_ocont_run)
-        self.cont_run_btn.pack(side=tk.LEFT, padx=(4, 0))
-        ttk.Label(a1, text="提示：终点要设在折点的**另一侧**，否则会在到达折点前"
-                           "就停下；分支折返后 μ 会重复取值，稳定段按延拓顺序给出。",
-                  foreground="#888").pack(anchor=tk.W, padx=6, pady=(0, 6))
 
-        # ---------------- A3 · 正规型系数 ----------------
-        a3 = ttk.LabelFrame(f, text="A3 · 正规型系数 + 分支自动分类（全版本 · 已实现）")
-        a3.pack(fill=tk.X, pady=(0, 6))
-        ttk.Label(
-            a3,
-            text="在 Hopf 点的参数取值处用牛顿法求平衡点，再由 Kuznetsov 中心流形"
-                 "公式算 l1：l1 < 0 为超临界（稳定极限环），l1 > 0 为亚临界。"
-                 "『平衡点初值』可留空（默认取原点）。",
-            foreground="#333", justify=tk.LEFT, wraplength=600
-        ).pack(anchor=tk.W, padx=6, pady=(3, 0))
-        self.codim_p_var = tk.StringVar()
-        self.codim_val_var = tk.StringVar()
-        self.codim_guess_var = tk.StringVar()
-        row = ttk.Frame(a3)
-        row.pack(anchor=tk.W, padx=6, pady=6)
-        ttk.Label(row, text="分岔参数:").pack(side=tk.LEFT)
-        self.codim_param_cb = ttk.Combobox(row, textvariable=self.codim_p_var,
-                                           width=12, state="readonly")
-        self.codim_param_cb.pack(side=tk.LEFT, padx=(2, 10))
-        ttk.Label(row, text="参数值:").pack(side=tk.LEFT)
-        ttk.Entry(row, textvariable=self.codim_val_var, width=10).pack(
-            side=tk.LEFT, padx=(2, 10))
-        ttk.Label(row, text="平衡点初值(可空):").pack(side=tk.LEFT)
-        ttk.Entry(row, textvariable=self.codim_guess_var, width=16).pack(
-            side=tk.LEFT, padx=(2, 10))
-        self.codim_run_btn = ttk.Button(row, text="计算 l1",
-                                        command=lambda: self.on_codim_run("l1"))
-        self.codim_run_btn.pack(side=tk.LEFT, padx=(4, 0))
 
-        # ---------------- A4 · 余维-2 检测 ----------------
-        a4 = ttk.LabelFrame(f, text="A4 · 余维-2 分岔（cusp / BT / 广义 Hopf）（全版本 · 已实现）")
-        a4.pack(fill=tk.X, pady=(0, 6))
-        ttk.Label(
-            a4,
-            text="在 (参数1 × 参数2) 平面网格扫描，每个格点求平衡点并按特征值分类："
-                 "cusp = 折点且折叠二次系数 a ≈ 0；Takens–Bogdanov = 二重零特征值"
-                 "带 Jordan 块；广义 Hopf(Bautin) = Hopf 点且 l1 ≈ 0。"
-                 "范围格式『起点, 终点, 点数』。",
-            foreground="#333", justify=tk.LEFT, wraplength=600
-        ).pack(anchor=tk.W, padx=6, pady=(3, 0))
-        self.codim2_p1_var = tk.StringVar()
-        self.codim2_r1_var = tk.StringVar()
-        self.codim2_p2_var = tk.StringVar()
-        self.codim2_r2_var = tk.StringVar()
-        self.codim2_guess_var = tk.StringVar()
-        g1 = ttk.Frame(a4)
-        g1.pack(anchor=tk.W, padx=6, pady=(4, 0))
-        ttk.Label(g1, text="参数1:").pack(side=tk.LEFT)
-        self.codim2_p1_cb = ttk.Combobox(g1, textvariable=self.codim2_p1_var,
-                                          width=12, state="readonly")
-        self.codim2_p1_cb.pack(side=tk.LEFT, padx=(2, 6))
-        ttk.Label(g1, text="范围:").pack(side=tk.LEFT)
-        ttk.Entry(g1, textvariable=self.codim2_r1_var, width=18).pack(
-            side=tk.LEFT, padx=(2, 14))
-        ttk.Label(g1, text="参数2:").pack(side=tk.LEFT)
-        self.codim2_p2_cb = ttk.Combobox(g1, textvariable=self.codim2_p2_var,
-                                          width=12, state="readonly")
-        self.codim2_p2_cb.pack(side=tk.LEFT, padx=(2, 6))
-        ttk.Label(g1, text="范围:").pack(side=tk.LEFT)
-        ttk.Entry(g1, textvariable=self.codim2_r2_var, width=18).pack(side=tk.LEFT, padx=(2, 14))
-        g2 = ttk.Frame(a4)
-        g2.pack(anchor=tk.W, padx=6, pady=(2, 6))
-        ttk.Label(g2, text="平衡点初值(可空):").pack(side=tk.LEFT)
-        ttk.Entry(g2, textvariable=self.codim2_guess_var, width=16).pack(
-            side=tk.LEFT, padx=(2, 14))
-        self.codim_run2_btn = ttk.Button(g2, text="余维-2 扫描",
-                                         command=lambda: self.on_codim_run("scan"))
-        self.codim_run2_btn.pack(side=tk.LEFT, padx=(4, 0))
 
-        # ---------------- 结果区 ----------------
-        ttk.Label(f, text="计算结果:").pack(anchor=tk.W)
-        wrap = tk.Frame(f)
-        wrap.pack(fill=tk.BOTH, expand=True, pady=(2, 0))
-        sb = ttk.Scrollbar(wrap, orient=tk.VERTICAL)
-        self.codim_result = tk.Text(wrap, height=16, wrap=tk.NONE,
-                                    font=("Consolas", 9), yscrollcommand=sb.set)
-        sb.configure(command=self.codim_result.yview)
-        self.codim_result.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        sb.pack(side=tk.RIGHT, fill=tk.Y)
-        self.codim_result.configure(state=tk.DISABLED)
 
-        # ---------------- A2 · 随机分岔（已实现） ----------------
-        a2 = ttk.LabelFrame(
-            f, text="A2 · 随机分岔（P / D-bifurcation）（随机主线 · 已实现）")
-        a2.pack(fill=tk.X, pady=(8, 0))
-        ttk.Label(
-            a2,
-            text="D-bifurcation：最大 Lyapunov 指数 λ₁ 随参数变号的位置"
-                 "（Illinois 假位法精确定位 λ₁(p*)=0）；P-bifurcation：不变测度"
-                 "形状突变（Monte Carlo 系综直方图 + 双峰指示）。需在『建模』页"
-                 "解析含噪声的随机系统（dynsys12 / 13）。",
-            foreground="#333", justify=tk.LEFT, wraplength=600
-        ).pack(anchor=tk.W, padx=6, pady=(3, 0))
 
-        # 模式选择
-        self.a2_mode_var = tk.StringVar(value="D")
-        mfr = ttk.Frame(a2)
-        mfr.pack(anchor=tk.W, padx=6, pady=(2, 0))
-        ttk.Label(mfr, text="模式:").pack(side=tk.LEFT)
-        ttk.Radiobutton(mfr, text="D-bifurcation (λ₁ 变号)",
-                        variable=self.a2_mode_var, value="D").pack(
-            side=tk.LEFT, padx=(2, 8))
-        ttk.Radiobutton(mfr, text="P-bifurcation (测度突变)",
-                        variable=self.a2_mode_var, value="P").pack(
-            side=tk.LEFT, padx=(2, 8))
 
-        # 第一行: 参数 / 范围 / 初值
-        self.a2_param_var = tk.StringVar()
-        self.a2_range_var = tk.StringVar(value="0,6")
-        self.a2_ic_var = tk.StringVar()
-        a2r1 = ttk.Frame(a2)
-        a2r1.pack(anchor=tk.W, padx=6, pady=4)
-        ttk.Label(a2r1, text="分岔参数:").pack(side=tk.LEFT)
-        self.a2_param_cb = ttk.Combobox(a2r1, textvariable=self.a2_param_var,
-                                        width=12, state="readonly")
-        self.a2_param_cb.pack(side=tk.LEFT, padx=(2, 10))
-        ttk.Label(a2r1, text="范围(起,终):").pack(side=tk.LEFT)
-        ttk.Entry(a2r1, textvariable=self.a2_range_var, width=14).pack(
-            side=tk.LEFT, padx=(2, 10))
-        ttk.Label(a2r1, text="初值 IC(可空):").pack(side=tk.LEFT)
-        ttk.Entry(a2r1, textvariable=self.a2_ic_var, width=16).pack(
-            side=tk.LEFT, padx=(2, 10))
 
-        # 第二行: 扫描点数 / t_trans / t_win / dt
-        self.a2_n_var = tk.StringVar(value="20")
-        self.a2_tt_var = tk.StringVar(value="150")
-        self.a2_tw_var = tk.StringVar(value="250")
-        self.a2_dt_var = tk.StringVar(value="0.02")
-        a2r2 = ttk.Frame(a2)
-        a2r2.pack(anchor=tk.W, padx=6, pady=2)
-        ttk.Label(a2r2, text="扫描点数 N:").pack(side=tk.LEFT)
-        ttk.Entry(a2r2, textvariable=self.a2_n_var, width=6).pack(
-            side=tk.LEFT, padx=(2, 8))
-        ttk.Label(a2r2, text="t_trans:").pack(side=tk.LEFT)
-        ttk.Entry(a2r2, textvariable=self.a2_tt_var, width=6).pack(
-            side=tk.LEFT, padx=(2, 8))
-        ttk.Label(a2r2, text="t_win:").pack(side=tk.LEFT)
-        ttk.Entry(a2r2, textvariable=self.a2_tw_var, width=6).pack(
-            side=tk.LEFT, padx=(2, 8))
-        ttk.Label(a2r2, text="dt:").pack(side=tk.LEFT)
-        ttk.Entry(a2r2, textvariable=self.a2_dt_var, width=6).pack(
-            side=tk.LEFT, padx=(2, 8))
 
-        # 第三行: P 专用（统计量 / 记录变量 / MC 数 / 双峰阈值）
-        self.a2_stat_var = tk.StringVar(value="bimodal")
-        self.a2_rec_var = tk.StringVar(value="0")
-        self.a2_nmc_var = tk.StringVar(value="2500")
-        self.a2_thr_var = tk.StringVar(value="0.15")
-        a2r3 = ttk.Frame(a2)
-        a2r3.pack(anchor=tk.W, padx=6, pady=2)
-        ttk.Label(a2r3, text="P·统计量:").pack(side=tk.LEFT)
-        self.a2_stat_cb = ttk.Combobox(a2r3, textvariable=self.a2_stat_var,
-                                       width=9, state="readonly",
-                                       values=("bimodal", "var", "mean",
-                                               "skew", "kurt"))
-        self.a2_stat_cb.pack(side=tk.LEFT, padx=(2, 8))
-        ttk.Label(a2r3, text="P·记录变量:").pack(side=tk.LEFT)
-        ttk.Entry(a2r3, textvariable=self.a2_rec_var, width=8).pack(
-            side=tk.LEFT, padx=(2, 8))
-        ttk.Label(a2r3, text="P·MC 数:").pack(side=tk.LEFT)
-        ttk.Entry(a2r3, textvariable=self.a2_nmc_var, width=7).pack(
-            side=tk.LEFT, padx=(2, 8))
-        ttk.Label(a2r3, text="P·双峰阈值:").pack(side=tk.LEFT)
-        ttk.Entry(a2r3, textvariable=self.a2_thr_var, width=6).pack(
-            side=tk.LEFT, padx=(2, 8))
 
-        self.a2_run_btn = ttk.Button(
-            a2, text="运行 A2 随机分岔", command=self.on_a2_run)
-        self.a2_run_btn.pack(anchor=tk.W, padx=6, pady=(2, 6))
-        ttk.Label(
-            a2, text="提示：P-bifurcation 为 Monte Carlo 系综，耗时随 MC 数 /"
-                     "点数增长；默认已取较保守值，可酌情下调『P·MC 数』与"
-                     "『扫描点数 N』以提速。",
-            foreground="#888").pack(anchor=tk.W, padx=6, pady=(0, 6))
 
-    # ------------------------------------------------------------------
-    # A3 / A4 参数表刷新 + 结果显示
-    # ------------------------------------------------------------------
-    def _set_codim_result(self, txt):
-        self.codim_result.configure(state=tk.NORMAL)
-        self.codim_result.delete("1.0", tk.END)
-        self.codim_result.insert("1.0", txt)
-        self.codim_result.configure(state=tk.DISABLED)
 
-    def _codim_parse_range(self, s, tag):
-        """解析『起点,终点,点数』；返回 np.ndarray 或 raise ValueError"""
-        parts = [p.strip() for p in str(s).replace(";", ",").split(",")]
-        parts = [p for p in parts if p]
-        if len(parts) != 3:
-            raise ValueError(f"{tag} 范围格式应为『起点,终点,点数』，例如 0,6,25")
-        try:
-            a, b = float(parts[0]), float(parts[1])
-            n = int(round(float(parts[2])))
-        except ValueError:
-            raise ValueError(f"{tag} 范围含非法数值: '{s}'")
-        if n < 2:
-            raise ValueError(f"{tag} 点数至少为 2")
-        if n > 400:
-            raise ValueError(f"{tag} 点数过大(>400)，扫描耗时过长")
-        if a == b:
-            raise ValueError(f"{tag} 起点与终点不能相同")
-        return np.linspace(a, b, n)
 
-    def _codim_parse_guess(self, s, dim):
-        """解析平衡点初值；空串 → 原点"""
-        s = str(s).strip()
-        if not s:
-            return [0.0] * dim
-        vals = [float(x) for x in s.replace(";", ",").split(",") if x.strip()]
-        if len(vals) != dim:
-            raise ValueError(f"平衡点初值应有 {dim} 个分量（系统维数），当前 {len(vals)} 个")
-        return vals
 
-    # ------------------------------------------------------------------
-    def on_codim_run(self, kind):
-        """A3 计算 l1 / A4 余维-2 扫描：解析系统后启后台线程"""
-        if not self._require_idle():
-            return
-        system = self.on_parse()
-        if system is None:
-            return
-        try:
-            if kind == "l1":
-                pname = self.codim_p_var.get().strip()
-                if pname not in system.params:
-                    raise ValueError("请先在『建模』页解析系统并选择分岔参数")
-                pval = float(self.codim_val_var.get().strip() or "0")
-                guess = self._codim_parse_guess(self.codim_guess_var.get(), system.dim)
-                cfg = {"kind": "l1", "pname": pname, "pval": pval, "guess": guess}
-                btn = self.codim_run_btn
-            else:
-                p1 = self.codim2_p1_var.get().strip()
-                p2 = self.codim2_p2_var.get().strip()
-                if p1 not in system.params or p2 not in system.params:
-                    raise ValueError("请先在『建模』页解析系统并选择两个扫描参数")
-                if p1 == p2:
-                    raise ValueError("参数1 与参数2 不能相同")
-                r1 = self._codim_parse_range(self.codim2_r1_var.get(), "参数1")
-                r2 = self._codim_parse_range(self.codim2_r2_var.get(), "参数2")
-                guess = self._codim_parse_guess(self.codim2_guess_var.get(), system.dim)
-                cfg = {"kind": "scan", "p1": p1, "p2": p2,
-                       "r1": r1, "r2": r2, "guess": guess}
-                btn = self.codim_run2_btn
-        except ValueError as exc:
-            messagebox.showwarning("余维分岔", str(exc))
-            return
 
-        self._set_running(True)
-        btn.configure(state=tk.DISABLED)
-        self._log("=" * 60)
-        self._log("[余维分岔] " + ("计算 Hopf l1 …" if kind == "l1"
-                                  else f"扫描 {p1}×{p2} …"))
-        self.worker = threading.Thread(target=self._run_codim,
-                                       args=(system, cfg), daemon=True)
-        self.worker.start()
 
-    # ------------------------------------------------------------------
-    def _run_codim(self, system, cfg):
-        """后台线程: A3 算 l1 / A4 网格扫描余维-2 分岔"""
-        try:
-            if cfg["kind"] == "l1":
-                self.msgq.put(("codim", [], self._codim_report_l1(system, cfg)))
-            else:
-                txt, figs = self._codim_run_scan(system, cfg)
-                self.msgq.put(("codim", figs, txt))
-        except ValueError as exc:
-            self.msgq.put(("codim", [], f"[错误] {exc}"))
-        except Exception as exc:
-            import traceback
-            self.msgq.put(("codim", [],
-                           "[错误] " + traceback.format_exc(limit=4)))
 
-    def _codim_report_l1(self, system, cfg):
-        """A3: 求平衡点 → 算 l1 → 输出报告文本"""
-        from dynanasys import normalform as _nf
-        from dynanasys import floquet
-        pname, pval, guess = cfg["pname"], cfg["pval"], cfg["guess"]
-        P = [system.params[p] for p in system.param_names]
-        P[system.param_names.index(pname)] = float(pval)
-        f, jac = floquet.system_fjac(system, P)
-        x0 = _nf.find_equilibrium(f, jac, guess)
-        if x0 is None:
-            raise ValueError("牛顿法未收敛到平衡点，请调整『平衡点初值』后重试")
-        f0 = np.asarray(f(0.0, x0), dtype=float)
-        J = np.asarray(jac(0.0, x0), dtype=float)
-        ev = np.linalg.eigvals(J)
-        l1, crit = _nf.hopf_l1_from_system(system, x0, pname, pval)
 
-        lines = ["=== A3 · Hopf 一阶 Lyapunov 系数 l1 (Kuznetsov 中心流形) ===",
-                 f"系统: {system.dim} 维, 变量 {list(system.variables)}",
-                 f"分岔参数: {pname} = {pval:g}", "-" * 56,
-                 f"平衡点 x* = ({', '.join(f'{v:.8g}' for v in x0)})",
-                 f"残差 ||f(x*)||∞ = {np.linalg.norm(f0, np.inf):.3e}",
-                 f"Jacobian 特征值: " +
-                 ", ".join(f"{v.real:+.6f}{v.imag:+.6f}j" for v in ev),
-                 "-" * 56]
-        if l1 is None:
-            lines += ["l1 = None",
-                      "该点不存在纯虚特征值对（或 <p,q> 退化），不是 Hopf 点。"]
-        else:
-            tag = "超临界（稳定极限环）" if crit == "supercritical" \
-                else "亚临界（不稳定极限环）"
-            lines += [f"l1 = {l1:+.8f}", f"临界性: {tag}",
-                      "-" * 56,
-                      "注: l1 依赖右特征向量的归一化, 此处采用 Kuznetsov 约定",
-                      "    <q,q>=1; l1 的**符号**与临界性对应, 量值随归一化变化。"]
-        return "\n".join(lines)
 
-    def _codim_run_scan(self, system, cfg):
-        """A4: 双参数网格扫描 → 报告文本 + 分类图/l1 图"""
-        from dynanasys import codim2 as _cd2
-        p1, p2 = cfg["p1"], cfg["p2"]
-        scan = _cd2.scan_codim2(system, p1, p2, cfg["r1"], cfg["r2"], cfg["guess"])
-        txt = _cd2.report(scan)
-        figs = self._codim_scan_figs(scan)
-        return txt, figs
-
-    def _codim_scan_figs(self, scan):
-        """把扫描结果画成两张图: 分类图 + l1 / 折叠系数图
-
-        用 dynanasys.plotting 的 Figure(非 pyplot), 与本项目其余绘图一致,
-        可在后台线程安全创建, 之后由 TkAgg 画布挂到界面。
-        """
-        from matplotlib.colors import ListedColormap, BoundaryNorm
-        p1v = np.asarray(scan["p1_vals"], float)
-        p2v = np.asarray(scan["p2_vals"], float)
-        cls = np.asarray(scan["cls"], dtype=object)
-        codes = np.full(cls.shape, np.nan)
-        code_map = {"none": 0, "eq": 1, "fold": 2, "bt": 3, "hopf": 4}
-        for i in range(cls.shape[0]):
-            for j in range(cls.shape[1]):
-                codes[i, j] = code_map.get(str(cls[i, j]), 0)
-        grid_ok = p1v.size >= 2 and p2v.size >= 2
-
-        def axes_label(ax, title):
-            ax.set_xlabel(rf"Parameter ${scan['p1']}$")
-            ax.set_ylabel(rf"Parameter ${scan['p2']}$")
-            ax.set_title(title, fontsize=11)
-
-        figs = []
-        # --- 图1: 余维-1 分类图 ---
-        fig, ax = plotting.new_fig()
-        cmap = ListedColormap(["#e0e0e0", "#ffffff", "#1f77b4", "#9467bd", "#2ca02c"])
-        norm = BoundaryNorm([-0.5, 0.5, 1.5, 2.5, 3.5, 4.5], cmap.N)
-        if grid_ok:
-            ax.pcolormesh(p1v, p2v, np.ma.masked_invalid(codes),
-                          cmap=cmap, norm=norm, shading="nearest")
-        axes_label(ax, "Codim-1 classification map")
-        ax.plot([], [], "s", color="#e0e0e0", label="no equilibrium")
-        ax.plot([], [], "s", color="#ffffff", label="regular (eq)")
-        ax.plot([], [], "s", color="#1f77b4", label="fold")
-        ax.plot([], [], "s", color="#9467bd", label="Takens-Bogdanov")
-        ax.plot([], [], "s", color="#2ca02c", label="Hopf")
-        for cand, mk, lb in ((scan["cusp"], "o", "cusp"),
-                             (scan["bt"], "s", "BT"),
-                             (scan["gh"], "^", "generalized Hopf")):
-            if len(cand):
-                ax.scatter([c[0] for c in cand], [c[1] for c in cand],
-                           s=70, facecolors="none", edgecolors="#d62728",
-                           marker=mk, linewidths=1.6, label=lb, zorder=5)
-        plotting.top_legend(ax, ncol=3, fontsize=7)
-        figs.append(("余维-2 分类图", fig))
-
-        # --- 图2: l1 / 折叠系数 ---
-        l1g = np.asarray(scan["l1"], float)
-        ag = np.asarray(scan["a"], float)
-        Z = np.where(np.isfinite(l1g), l1g, ag)
-        fig2, ax2 = plotting.new_fig()
-        if grid_ok and np.any(np.isfinite(Z)):
-            v = float(np.nanmax(np.abs(Z[np.isfinite(Z)]))) or 1.0
-            im = ax2.pcolormesh(p1v, p2v, np.ma.masked_invalid(Z),
-                                cmap="RdBu_r", vmin=-v, vmax=v, shading="nearest")
-            fig2.colorbar(im, ax=ax2, fraction=0.046, pad=0.04,
-                          label=r"$l_1$ (Hopf)  /  fold coeff $a$")
-        else:
-            ax2.text(0.5, 0.5, "no Hopf / fold point in this grid",
-                     ha="center", va="center", transform=ax2.transAxes)
-        axes_label(ax2, r"$l_1$ (Hopf)  /  fold coefficient $a$")
-        figs.append(("余维-2 l1 / 折叠系数图", fig2))
-        return figs
-
-
-    # ------------------------------------------------------------------
-    # A2 · 随机分岔 P / D-bifurcation（GUI 接线）
-    # ------------------------------------------------------------------
-    def on_a2_run(self):
-        """A2 随机分岔：解析系统后启后台线程（D / P 两种模式）。"""
-        if not self._require_idle():
-            return
-        system = self.on_parse()
-        if system is None:
-            return
-        try:
-            mode = self.a2_mode_var.get()
-            pname = self.a2_param_cb.get().strip()
-            if not pname or pname not in system.params:
-                raise ValueError("请先在『建模』页解析系统并选择分岔参数")
-            lo, hi = self._cont_parse_range(self.a2_range_var.get())
-            ic_txt = self.a2_ic_var.get().strip()
-            ic = self._codim_parse_guess(ic_txt, system.dim) if ic_txt \
-                else [0.0] * system.dim
-            n = int(round(float(self.a2_n_var.get())))
-            if n < 2:
-                raise ValueError("扫描点数 N 至少为 2")
-            if n > 200:
-                raise ValueError("扫描点数 N 过大(>200)，耗时过长")
-            tt = float(self.a2_tt_var.get())
-            tw = float(self.a2_tw_var.get())
-            dt = float(self.a2_dt_var.get())
-            if not (dt > 0):
-                raise ValueError("dt 必须为正")
-            if mode == "D":
-                cfg = {"mode": "D", "param": pname, "lo": lo, "hi": hi,
-                       "ic": ic, "n_scan": n, "t_trans": tt,
-                       "t_win": tw, "dt": dt}
-            else:
-                stat = self.a2_stat_var.get()
-                rec = self.a2_rec_var.get().strip()
-                try:
-                    rv = int(rec) if str(rec).lstrip("-").isdigit() \
-                        else system.variables.index(rec)
-                except Exception:
-                    rv = 0
-                nmc = int(round(float(self.a2_nmc_var.get())))
-                if nmc < 100:
-                    raise ValueError("P·MC 数至少为 100")
-                if nmc > 20000:
-                    raise ValueError("P·MC 数过大(>20000)")
-                thr = float(self.a2_thr_var.get())
-                cfg = {"mode": "P", "param": pname, "lo": lo, "hi": hi,
-                       "ic": ic, "stat": stat, "record_var": rv, "n": n,
-                       "n_mc": nmc, "t_trans": tt, "t_win": tw, "dt": dt,
-                       "bimodal_thresh": thr}
-        except ValueError as exc:
-            messagebox.showwarning("A2 随机分岔", str(exc))
-            return
-
-        self._set_running(True)
-        self.a2_run_btn.configure(state=tk.DISABLED)
-        self._log("=" * 60)
-        self._log(f"[A2 随机分岔] 模式={mode}，扫描 {pname} ∈ "
-                  f"[{lo:g},{hi:g}] …")
-        self.worker = threading.Thread(target=self._run_a2,
-                                       args=(system, cfg), daemon=True)
-        self.worker.start()
-
-    def _run_a2(self, system, cfg):
-        """后台线程: 调用 sbifur 引擎，结果回传 msgq（复用 codim 显示通道）。"""
-        try:
-            from dynanasys import sbifur as _sb
-            if cfg["mode"] == "D":
-                res = _sb.D_bifurcation(
-                    system, cfg["param"], cfg["lo"], cfg["hi"], ic=cfg["ic"],
-                    n_scan=cfg["n_scan"], t_trans=cfg["t_trans"],
-                    t_win=cfg["t_win"], dt=cfg["dt"])
-                txt = _sb.format_report(system, d_res=res)
-                figs = self._a2_d_figs(res)
-            else:
-                res = _sb.P_bifurcation(
-                    system, cfg["param"], cfg["lo"], cfg["hi"], n=cfg["n"],
-                    stat=cfg["stat"], ic=cfg["ic"], n_mc=cfg["n_mc"],
-                    t_trans=cfg["t_trans"], t_win=cfg["t_win"],
-                    dt=cfg["dt"], record_var=cfg["record_var"],
-                    bimodal_thresh=cfg["bimodal_thresh"])
-                txt = _sb.format_report(system, p_res=res)
-                figs = self._a2_p_figs(res, cfg["bimodal_thresh"])
-            self.msgq.put(("codim", figs, txt))
-        except ValueError as exc:
-            self.msgq.put(("codim", [], f"[错误] {exc}"))
-        except Exception as exc:
-            import traceback
-            self.msgq.put(("codim", [],
-                           "[错误] " + traceback.format_exc(limit=4)))
-
-    def _a2_d_figs(self, res):
-        """A2 D-bifurcation: λ₁ 扫描曲线 + 变号区间/根标注。"""
-        p = np.asarray(res["scan_p"], float)
-        lam = np.asarray(res["scan_lam"], float)
-        fig, ax = plotting.new_fig()
-        ax.axhline(0.0, color="#888888", lw=0.8)
-        ax.plot(p, lam, "-o", ms=3, color="#1f77b4",
-                label=r"$\lambda_1(p)$")
-        if res["found"] and res["bracket"] is not None:
-            b = res["bracket"]
-            ax.axvspan(b[0], b[1], color="#ffd54f", alpha=0.35,
-                       label="变号区间")
-            if res["p_star"] is not None:
-                ax.axvline(res["p_star"], color="#d62728", ls="--", lw=1.2,
-                           label=f"$p^*={res['p_star']:.4g}$")
-        ax.set_xlabel(rf"Parameter ${res['param']}$")
-        ax.set_ylabel(r"$\lambda_1$")
-        ax.set_title(r"A2 · D-bifurcation ($\lambda_1$ vs $p$)", fontsize=11)
-        plotting.top_legend(ax, ncol=3, fontsize=8)
-        return [("A2 D-bifurcation λ₁", fig)]
-
-    def _a2_p_figs(self, res, thr):
-        """A2 P-bifurcation: 不变测度统计量曲线 + 阈值/候选标注。"""
-        p = np.asarray(res["p"], float)
-        s = np.asarray(res["stat_vals"], float)
-        stat = res["stat"]
-        fig, ax = plotting.new_fig()
-        ax.plot(p, s, "-o", ms=3, color="#2ca02c",
-                label=f"{stat}({res['record']})")
-        if stat == "bimodal":
-            ax.axhline(thr, color="#d62728", ls="--", lw=1.0,
-                       label="双峰阈值")
-        for c in res.get("candidates", []):
-            ax.axvline(float(c), color="#d62728", lw=1.0)
-        ax.set_xlabel(rf"Parameter ${res['param']}$")
-        ax.set_ylabel(stat)
-        ax.set_title("A2 · P-bifurcation (invariant measure statistic)",
-                     fontsize=11)
-        plotting.top_legend(ax, ncol=3, fontsize=8)
-        return [("A2 P-bifurcation", fig)]
-
-
-    # ------------------------------------------------------------------
-    # A1 · FDE 严格延续（伪弧长延拓 + α 分岔定位）
-    # ------------------------------------------------------------------
-    def _cont_parse_range(self, s, tag="参数范围"):
-        """解析『起点,终点』；返回 (float, float) 或 raise ValueError"""
-        parts = [p.strip() for p in str(s).replace(";", ",").split(",")]
-        parts = [p for p in parts if p]
-        if len(parts) != 2:
-            raise ValueError(f"{tag} 格式应为『起点,终点』，例如 0,6")
-        try:
-            a, b = float(parts[0]), float(parts[1])
-        except ValueError:
-            raise ValueError(f"{tag} 含非法数值: '{s}'")
-        if not (np.isfinite(a) and np.isfinite(b)):
-            raise ValueError(f"{tag} 必须有限")
-        return a, b
-
-    def on_cont_run(self):
-        """A1 FDE 严格延续：解析系统后启后台线程"""
-        if not self._require_idle():
-            return
-        system = self.on_parse()
-        if system is None:
-            return
-        try:
-            pname = self.cont_p_var.get().strip()
-            if pname not in system.params:
-                raise ValueError("请先在『建模』页解析系统并选择延续参数")
-            mu_start, mu_end = self._cont_parse_range(self.cont_r_var.get())
-            guess = self._codim_parse_guess(self.cont_guess_var.get(), system.dim)
-            ds_txt = self.cont_ds_var.get().strip() or "0.05"
-            try:
-                ds0 = float(ds_txt)
-            except ValueError:
-                raise ValueError(f"弧长步长 ds 含非法数值: '{ds_txt}'")
-            if not (ds0 > 0):
-                raise ValueError("弧长步长 ds 必须为正")
-            if ds0 > 0.5:
-                raise ValueError("弧长步长 ds 过大(>0.5)，建议 0.01~0.1")
-            a_txt = self.cont_alpha_var.get().strip()
-            alpha = None
-            if a_txt:
-                try:
-                    alpha = float(a_txt)
-                except ValueError:
-                    raise ValueError(f"阶数 α 含非法数值: '{a_txt}'")
-                if not (0.0 < alpha <= 1.5):
-                    raise ValueError("阶数 α 应在 (0, 1.5] 内")
-            cfg = {"kind": "cont", "pname": pname,
-                   "mu_start": mu_start, "mu_end": mu_end,
-                   "guess": guess, "ds0": ds0, "alpha": alpha}
-        except ValueError as exc:
-            messagebox.showwarning("FDE 严格延续", str(exc))
-            return
-
-        self.token = CancelToken()          # 供顶部『停止』按钮中止延拓
-        cfg["token"] = self.token
-        self._set_running(True)
-        self.cont_run_btn.configure(state=tk.DISABLED)
-        self._log("=" * 60)
-        self._log(f"[A1 延拓] {pname} ∈ [{mu_start:g}, {mu_end:g}] …")
-        self.worker = threading.Thread(target=self._run_cont,
-                                       args=(system, cfg), daemon=True)
-        self.worker.start()
-
-    def _run_cont(self, system, cfg):
-        """后台线程: A1 伪弧长延拓 + 分岔点定位"""
-        try:
-            from dynanasys import fdecont as _fc
-            token = cfg.get("token")
-            res = _fc.continue_branch(
-                system, cfg["pname"], cfg["mu_start"], cfg["mu_end"],
-                cfg["guess"], alpha=cfg["alpha"], ds0=cfg["ds0"],
-                max_points=500,
-                should_stop=(lambda: bool(token.cancelled)) if token else None)
-            txt = _fc.report(res, system)
-            figs = _fc.branch_figures(res)
-            self.msgq.put(("codim", figs, txt))
-        except ValueError as exc:
-            self.msgq.put(("codim", [], f"[错误] {exc}"))
-        except Exception as exc:
-            import traceback
-            self.msgq.put(("codim", [],
-                           "[错误] " + traceback.format_exc(limit=4)))
-
-    def _build_homoclinic_tab(self, nb):
-        """同宿 / 异宿轨检测页签 (Tier B)。
-
-        B7（已实现）：沿不稳定流形外推 + 最小距离比判据, 检测同宿/异宿轨。
-        B5（已实现, 4.0 专属）：DDE 时滞模块 —— 规格解析 / 特征根计数 /
-            方法步积分 / 平衡点延拓 + 时滞 Hopf 定位。
-        B6（已实现, 4.0 专属）：PDE-lite 线法 —— 空间有限差分降维,
-            复用积分 / 牛顿 / 延拓内核。
-        B8（已实现）：见「复杂性分析」页。
-        """
-        f = ttk.Frame(nb, padding=8)
-        nb.add(f, text="同宿 / 异宿轨检测")
-
-        ttk.Label(
-            f,
-            text="B7 同宿 / 异宿轨检测：先求系统全部不动点并分类, 对每个**鞍点**"
-                 "沿不稳定流形方向外推多级 eps, 观察轨道是否流回鞍点附近。"
-                 "判据 q = 轨道到鞍点的最小距离 / eps；存在 eps 使 q 显著小于 1 "
-                 "即判为同宿轨（两端同一鞍点）或异宿轨（两端不同鞍点）。",
-            foreground="#555", justify=tk.LEFT, wraplength=620
-        ).pack(anchor=tk.W, pady=(0, 8))
-
-        card = ttk.LabelFrame(f, text="B7 · 同宿 / 异宿轨检测（全版本 · 已实现）")
-        card.pack(fill=tk.X, pady=(0, 6))
-        self.hc_tmax_var = tk.StringVar(value="3000")
-        self.hc_eps_var = tk.StringVar(value="1e-3,1e-4,1e-5,1e-6,1e-7,1e-8")
-        self.hc_tol_var = tk.StringVar(value="0.2")
-        row = ttk.Frame(card)
-        row.pack(anchor=tk.W, padx=6, pady=6)
-        ttk.Label(row, text="积分时长 T_max:").pack(side=tk.LEFT)
-        ttk.Entry(row, textvariable=self.hc_tmax_var, width=9).pack(
-            side=tk.LEFT, padx=(2, 12))
-        ttk.Label(row, text="外推 eps 序列:").pack(side=tk.LEFT)
-        ttk.Entry(row, textvariable=self.hc_eps_var, width=26).pack(
-            side=tk.LEFT, padx=(2, 12))
-        ttk.Label(row, text="判据阈值 q<:").pack(side=tk.LEFT)
-        ttk.Entry(row, textvariable=self.hc_tol_var, width=7).pack(
-            side=tk.LEFT, padx=(2, 12))
-        self.hc_run_btn = ttk.Button(row, text="开始检测", width=11,
-                                     command=self.on_homoclinic_run)
-        self.hc_run_btn.pack(side=tk.LEFT, padx=(4, 0))
-        ttk.Label(card, text="提示：eps 序列用逗号分隔, 从大到小；"
-                            "T_max 越大越能看清贴近鞍点的过程。",
-                  foreground="#888").pack(anchor=tk.W, padx=6, pady=(0, 6))
-
-        wrap = ttk.Frame(f)
-        wrap.pack(fill=tk.BOTH, expand=True)
-        sb = ttk.Scrollbar(wrap, orient=tk.VERTICAL)
-        self.hc_result = tk.Text(wrap, height=18, wrap=tk.NONE,
-                                 font=("Consolas", 10), yscrollcommand=sb.set)
-        sb.configure(command=self.hc_result.yview)
-        self.hc_result.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        sb.pack(side=tk.RIGHT, fill=tk.Y)
-        self.hc_result.configure(state=tk.DISABLED)
-
-        road_wrap = ttk.Frame(f)
-        road_wrap.pack(fill=tk.BOTH, expand=True, pady=(8, 0))
-        rcanvas = tk.Canvas(road_wrap, highlightthickness=0)
-        rsb = ttk.Scrollbar(road_wrap, orient=tk.VERTICAL,
-                            command=rcanvas.yview)
-        rinner = ttk.Frame(rcanvas)
-        riid = rcanvas.create_window((0, 0), window=rinner, anchor=tk.NW)
-        rinner.bind("<Configure>",
-                    lambda _e: rcanvas.configure(
-                        scrollregion=rcanvas.bbox("all")))
-        rcanvas.bind("<Configure>",
-                     lambda e: rcanvas.itemconfigure(riid, width=e.width))
-        rcanvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        rsb.pack(side=tk.RIGHT, fill=tk.Y)
-        rinner.bind("<MouseWheel>",
-                    lambda e: rcanvas.yview_scroll(-1 * (e.delta // 120),
-                                                   "units"))
-
-        # ===== B5 · DDE 时滞模块(dynsys13 4.0 专属) =====
-        b5 = ttk.LabelFrame(rinner, text="B5 · DDE 时滞模块"
-                                        "（dynsys13 4.0 专属 · 已实现）")
-        b5.pack(fill=tk.X, pady=(0, 6))
-        ttk.Label(b5, text="规格（~ 表示时滞量, 全系统共用 tau 行）:",
-                  foreground="#555").pack(anchor=tk.W, padx=6, pady=(4, 0))
-        self.dde_spec = tk.Text(b5, height=6, wrap=tk.NONE,
-                                font=("Consolas", 9))
-        self.dde_spec.insert("1.0", DDE_EXAMPLE)
-        self.dde_spec.pack(fill=tk.X, padx=6, pady=(2, 4))
-        row = ttk.Frame(b5)
-        row.pack(fill=tk.X, padx=6, pady=2)
-        ttk.Label(row, text="延拓参数:").pack(side=tk.LEFT)
-        self.dde_pname_var = tk.StringVar(value="r")
-        ttk.Entry(row, textvariable=self.dde_pname_var,
-                  width=7).pack(side=tk.LEFT, padx=(2, 10))
-        ttk.Label(row, text="μ 起点/终点:").pack(side=tk.LEFT)
-        self.dde_mu0_var = tk.StringVar(value="0.5")
-        self.dde_mu1_var = tk.StringVar(value="3.0")
-        ttk.Entry(row, textvariable=self.dde_mu0_var,
-                  width=7).pack(side=tk.LEFT, padx=(2, 2))
-        ttk.Entry(row, textvariable=self.dde_mu1_var,
-                  width=7).pack(side=tk.LEFT, padx=(2, 10))
-        ttk.Label(row, text="步长 ds0:").pack(side=tk.LEFT)
-        self.dde_ds_var = tk.StringVar(value="0.05")
-        ttk.Entry(row, textvariable=self.dde_ds_var,
-                  width=6).pack(side=tk.LEFT, padx=(2, 10))
-        ttk.Label(row, text="平衡点初值:").pack(side=tk.LEFT)
-        self.dde_guess_var = tk.StringVar(value="1.0")
-        ttk.Entry(row, textvariable=self.dde_guess_var,
-                  width=10).pack(side=tk.LEFT, padx=(2, 0))
-        row2 = ttk.Frame(b5)
-        row2.pack(fill=tk.X, padx=6, pady=2)
-        ttk.Label(row2, text="积分时长 T:").pack(side=tk.LEFT)
-        self.dde_tend_var = tk.StringVar(value="50")
-        ttk.Entry(row2, textvariable=self.dde_tend_var,
-                  width=7).pack(side=tk.LEFT, padx=(2, 12))
-        ttk.Label(row2, text="步长 h(≤τ/10 自动限制):").pack(side=tk.LEFT)
-        self.dde_h_var = tk.StringVar(value="0.01")
-        ttk.Entry(row2, textvariable=self.dde_h_var,
-                  width=7).pack(side=tk.LEFT, padx=(2, 12))
-        self.dde_cont_btn = ttk.Button(row2, text="平衡点延拓", width=11,
-                                       command=self.on_dde_cont)
-        self.dde_cont_btn.pack(side=tk.LEFT, padx=(0, 4))
-        self.dde_int_btn = ttk.Button(row2, text="时滞积分", width=11,
-                                      command=self.on_dde_integrate)
-        self.dde_int_btn.pack(side=tk.LEFT, padx=4)
-        self.dde_roots_btn = ttk.Button(row2, text="特征根 / 稳定性",
-                                        width=14, command=self.on_dde_roots)
-        self.dde_roots_btn.pack(side=tk.LEFT, padx=4)
-        ttk.Label(b5, text="时滞 Hopf 在 (μ, ω) 上牛顿定位; ω≈0 的穿越是"
-                           "稳态分岔(折点/分支点), 不计 Hopf; "
-                           "积分初值留空则用规格里的 x(0) 历史值。",
-                  foreground="#888").pack(anchor=tk.W, padx=6, pady=(0, 4))
-        dwrap = ttk.Frame(b5)
-        dwrap.pack(fill=tk.X, padx=6, pady=(0, 6))
-        dsb = ttk.Scrollbar(dwrap, orient=tk.VERTICAL)
-        self.dde_result = tk.Text(dwrap, height=11, wrap=tk.NONE,
-                                  font=("Consolas", 9), yscrollcommand=dsb.set)
-        dsb.configure(command=self.dde_result.yview)
-        self.dde_result.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        dsb.pack(side=tk.RIGHT, fill=tk.Y)
-        self.dde_result.configure(state=tk.DISABLED)
-
-        # ===== B6 · PDE-lite 线法(dynsys13 4.0 专属) =====
-        b6 = ttk.LabelFrame(rinner, text="B6 · PDE-lite（线法）"
-                                        "（dynsys13 4.0 专属 · 已实现）")
-        b6.pack(fill=tk.X, pady=(0, 6))
-        ttk.Label(b6, text="规格（空间区间 / 网格 N / 边界条件 / 参数 / "
-                           "初值 / 方程）:",
-                  foreground="#555").pack(anchor=tk.W, padx=6, pady=(4, 0))
-        self.pde_spec = tk.Text(b6, height=8, wrap=tk.NONE,
-                                font=("Consolas", 9))
-        self.pde_spec.insert("1.0", PDE_EXAMPLE)
-        self.pde_spec.pack(fill=tk.X, padx=6, pady=(2, 4))
-        prow = ttk.Frame(b6)
-        prow.pack(fill=tk.X, padx=6, pady=2)
-        ttk.Label(prow, text="延拓参数:").pack(side=tk.LEFT)
-        self.pde_pname_var = tk.StringVar(value="r")
-        ttk.Entry(prow, textvariable=self.pde_pname_var,
-                  width=7).pack(side=tk.LEFT, padx=(2, 10))
-        ttk.Label(prow, text="μ 起点/终点:").pack(side=tk.LEFT)
-        self.pde_mu0_var = tk.StringVar(value="0.2")
-        self.pde_mu1_var = tk.StringVar(value="2.0")
-        ttk.Entry(prow, textvariable=self.pde_mu0_var,
-                  width=7).pack(side=tk.LEFT, padx=(2, 2))
-        ttk.Entry(prow, textvariable=self.pde_mu1_var,
-                  width=7).pack(side=tk.LEFT, padx=(2, 10))
-        ttk.Label(prow, text="步长 ds0:").pack(side=tk.LEFT)
-        self.pde_ds_var = tk.StringVar(value="0.05")
-        ttk.Entry(prow, textvariable=self.pde_ds_var,
-                  width=6).pack(side=tk.LEFT, padx=(2, 10))
-        ttk.Label(prow, text="积分时长 T:").pack(side=tk.LEFT)
-        self.pde_tend_var = tk.StringVar(value="20")
-        ttk.Entry(prow, textvariable=self.pde_tend_var,
-                  width=7).pack(side=tk.LEFT, padx=(2, 0))
-        prow2 = ttk.Frame(b6)
-        prow2.pack(fill=tk.X, padx=6, pady=2)
-        self.pde_eq_btn = ttk.Button(prow2, text="平衡点 / 稳定性",
-                                     width=15, command=self.on_pde_eq)
-        self.pde_eq_btn.pack(side=tk.LEFT, padx=(0, 4))
-        self.pde_cont_btn = ttk.Button(prow2, text="分支延拓", width=11,
-                                       command=self.on_pde_cont)
-        self.pde_cont_btn.pack(side=tk.LEFT, padx=4)
-        self.pde_ts_btn = ttk.Button(prow2, text="时间序列", width=11,
-                                     command=self.on_pde_ts)
-        self.pde_ts_btn.pack(side=tk.LEFT, padx=4)
-        ttk.Label(b6, text="时间序列步长按显式稳定界自动取 0.35·h²/D; "
-                           "延拓从平凡分支(零剖面)出发, 折点/分支点在离散层"
-                           "判定, 随 N 增大收敛到真 PDE 分岔参数。",
-                  foreground="#888").pack(anchor=tk.W, padx=6, pady=(0, 4))
-        pwrap = ttk.Frame(b6)
-        pwrap.pack(fill=tk.X, padx=6, pady=(0, 6))
-        psb = ttk.Scrollbar(pwrap, orient=tk.VERTICAL)
-        self.pde_result = tk.Text(pwrap, height=11, wrap=tk.NONE,
-                                  font=("Consolas", 9), yscrollcommand=psb.set)
-        psb.configure(command=self.pde_result.yview)
-        self.pde_result.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        psb.pack(side=tk.RIGHT, fill=tk.Y)
-        self.pde_result.configure(state=tk.DISABLED)
-
-        # ---- 其余项状态(仅剩 B8, 已实现) ----
-        road = ttk.LabelFrame(rinner, text="其余项状态")
-        road.pack(fill=tk.X, pady=(0, 6))
-        r = ttk.Frame(road)
-        r.pack(fill=tk.X, padx=6, pady=2)
-        ttk.Label(r, text="B8 · 混沌量化补强 — 0–1 混沌检验、关联维、"
-                          "替代数据检验（信息论族与拓扑熵见『复杂性分析』页）。",
-                  foreground="#333", justify=tk.LEFT,
-                  wraplength=520).pack(anchor=tk.W)
-        rr = ttk.Frame(r)
-        rr.pack(anchor=tk.W)
-        ttk.Label(rr, text="宿主: ", foreground="#666").pack(side=tk.LEFT)
-        ttk.Label(rr, text="全版本", foreground="#1565c0").pack(side=tk.LEFT)
-        ttk.Label(rr, text="    状态: ", foreground="#666").pack(side=tk.LEFT)
-        ttk.Label(rr, text="已实现 · 见『复杂性分析』页",
-                  foreground="#1b5e20").pack(side=tk.LEFT)
-
-    # ------------------------------------------------------------------
-    # B7 同宿 / 异宿轨检测
-    # ------------------------------------------------------------------
-    def _set_hc_result(self, txt):
-        self.hc_result.configure(state=tk.NORMAL)
-        self.hc_result.delete("1.0", tk.END)
-        self.hc_result.insert("1.0", txt)
-        self.hc_result.configure(state=tk.DISABLED)
-
-    def on_homoclinic_run(self):
-        """B7 同宿/异宿轨检测：解析系统后启后台线程"""
-        if not self._require_idle():
-            return
-        system = self.on_parse()
-        if system is None:
-            return
-        try:
-            t_max = float(self.hc_tmax_var.get().strip() or "3000")
-            tol = float(self.hc_tol_var.get().strip() or "0.2")
-            eps_list = [float(s) for s in
-                        self.hc_eps_var.get().replace(";", ",").split(",")
-                        if s.strip()]
-            if not eps_list:
-                raise ValueError("eps 序列不能为空")
-            if any(e <= 0 for e in eps_list):
-                raise ValueError("eps 必须为正数")
-            if tol <= 0:
-                raise ValueError("判据阈值必须为正")
-        except ValueError as exc:
-            messagebox.showwarning("同宿 / 异宿轨检测", str(exc))
-            return
-        cfg = {"t_max": t_max, "tol": tol, "eps": eps_list,
-               "n": system.dim}
-        self._set_running(True)
-        self.hc_run_btn.configure(state=tk.DISABLED)
-        self._log("=" * 60)
-        self._log("[同宿/异宿轨检测] 开始探测 …")
-        self.worker = threading.Thread(target=self._run_homoclinic,
-                                       args=(system, cfg), daemon=True)
-        self.worker.start()
-
-    def _run_homoclinic(self, system, cfg):
-        """后台线程：B7 检测"""
-        try:
-            from dynanasys import homoclinic as _hc
-            from dynanasys import floquet
-            f, jac = floquet.system_fjac(system)
-            # 不动点初值: 用初值与原点作种子
-            seeds = [np.zeros(system.dim)]
-            try:
-                for ic in self._get_ic_list()[:3]:
-                    seeds.append(np.asarray(ic, float))
-            except Exception:
-                pass
-            recs, saddles, eqs = _hc.detect_connections(
-                f, jac, seeds, eps_list=cfg["eps"], t_max=cfg["t_max"],
-                tol_ratio=cfg["tol"])
-            txt = _hc.format_report(recs, saddles, eqs, tol_ratio=cfg["tol"])
-            self.msgq.put(("homoclinic", [], txt))
-        except Exception as exc:
-            import traceback
-            self.msgq.put(("homoclinic", [],
-                           "[错误] " + traceback.format_exc(limit=4)))
-
-    # ==================================================================
-    # B5 · DDE 时滞模块（dynsys13 4.0 专属）
-    # ==================================================================
-    def _set_dde_result(self, txt):
-        self.dde_result.configure(state=tk.NORMAL)
-        self.dde_result.delete("1.0", tk.END)
-        self.dde_result.insert("1.0", txt)
-        self.dde_result.configure(state=tk.DISABLED)
-
-    def _read_dde_sys(self):
-        """解析 B5 规格文本框; 失败弹警告并返回 None"""
-        from dynanasys import dde as _dde
-        try:
-            return _dde.DDESystem(text=self.dde_spec.get("1.0", tk.END))
-        except EquationParseError as exc:
-            messagebox.showwarning("B5 · DDE", f"规格解析失败: {exc}")
-            return None
-
-    def _dde_common(self):
-        """读取并校验延拓共用输入; 返回 (sys, cfg) 或 None"""
-        sys_dde = self._read_dde_sys()
-        if sys_dde is None:
-            return None
-        pname = self.dde_pname_var.get().strip()
-        if pname not in sys_dde.eq_system.param_names:
-            messagebox.showwarning(
-                "B5 · DDE",
-                f"参数 '{pname}' 不在参数表 {sys_dde.eq_system.param_names}")
-            return None
-        try:
-            mu0 = float(self.dde_mu0_var.get())
-            mu1 = float(self.dde_mu1_var.get())
-            ds0 = float(self.dde_ds_var.get() or "0.05")
-        except ValueError as exc:
-            messagebox.showwarning("B5 · DDE", f"数值格式错: {exc}")
-            return None
-        if ds0 <= 0:
-            messagebox.showwarning("B5 · DDE", "步长 ds0 必须为正")
-            return None
-        guess = [float(s) for s in
-                 self.dde_guess_var.get().replace(";", ",").split(",")
-                 if s.strip()]
-        if not guess:
-            guess = [sys_dde.hist[v] for v in sys_dde.variables]
-        if len(guess) != sys_dde.dim:
-            messagebox.showwarning(
-                "B5 · DDE",
-                f"初值个数({len(guess)})与系统维度({sys_dde.dim})不符")
-            return None
-        return sys_dde, {"pname": pname, "mu0": mu0, "mu1": mu1,
-                         "ds0": ds0, "guess": guess}
-
-    def _start_panel_run(self, btns, log_head):
-        """B5/B6 面板共用的起跑动作: 建 token, 禁按钮, 进度归零"""
-        self.token = CancelToken()
-        self._set_running(True)
-        for b in btns:
-            btn = getattr(self, b, None)
-            if btn is not None:
-                btn.configure(state=tk.DISABLED)
-        self.prog["value"] = 0
-        self.prog_lbl.configure(text="计算中…")
-        self._log(log_head)
-
-    def on_dde_cont(self):
-        """B5 平衡点分支延拓(复用 A1 伪弧长延拓器 + 时滞 Hopf 后处理)"""
-        if not self._require_idle():
-            return
-        got = self._dde_common()
-        if got is None:
-            return
-        sys_dde, cfg = got
-        self._start_panel_run(
-            ("dde_cont_btn", "dde_int_btn", "dde_roots_btn"),
-            f"[B5 DDE] 延拓 {cfg['pname']} ∈ "
-            f"[{cfg['mu0']:g}, {cfg['mu1']:g}], τ = {sys_dde.tau:g} …")
-        self.worker = threading.Thread(target=self._run_dde_cont,
-                                       args=(sys_dde, cfg), daemon=True)
-        self.worker.start()
-
-    def _run_dde_cont(self, sys_dde, cfg):
-        try:
-            from dynanasys import dde as _dde
-            res = _dde.continue_dde(
-                sys_dde, cfg["pname"], cfg["mu0"], cfg["mu1"],
-                cfg["guess"], ds0=cfg["ds0"],
-                should_stop=(lambda: bool(self.token.cancelled)))
-            self.msgq.put(("dde", [], _dde.report(res, sys_dde)))
-        except EquationParseError as exc:
-            self.msgq.put(("dde", [], f"[错误] {exc}"))
-        except Exception:
-            import traceback
-            self.msgq.put(("dde", [],
-                           "[错误] " + traceback.format_exc(limit=4)))
-
-    def on_dde_integrate(self):
-        """B5 方法步积分(RK4 + 时滞项三次 Hermite 插值, 整体四阶)"""
-        if not self._require_idle():
-            return
-        sys_dde = self._read_dde_sys()
-        if sys_dde is None:
-            return
-        try:
-            t_end = float(self.dde_tend_var.get() or "50")
-            h = float(self.dde_h_var.get() or "0.01")
-        except ValueError as exc:
-            messagebox.showwarning("B5 · DDE", f"数值格式错: {exc}")
-            return
-        if t_end <= 0 or h <= 0:
-            messagebox.showwarning("B5 · DDE", "T 与 h 必须为正")
-            return
-        h = min(h, sys_dde.tau / 10.0)      # 时滞采样须落在已算区间
-        n_step = int(round(t_end / h))
-        if n_step > 400000:
-            messagebox.showwarning(
-                "B5 · DDE",
-                f"步数过多({n_step}): 请减小 T 或增大 h(当前 h = {h:g})")
-            return
-        guess = [float(s) for s in
-                 self.dde_guess_var.get().replace(";", ",").split(",")
-                 if s.strip()]
-        x0 = guess if guess and len(guess) == sys_dde.dim else None
-        cfg = {"t_end": t_end, "h": h, "x0": x0}
-        self._start_panel_run(
-            ("dde_cont_btn", "dde_int_btn", "dde_roots_btn"),
-            f"[B5 DDE] 时滞积分 τ = {sys_dde.tau:g}, h = {h:g}, "
-            f"T = {t_end:g} …")
-        self.worker = threading.Thread(target=self._run_dde_integrate,
-                                       args=(sys_dde, cfg), daemon=True)
-        self.worker.start()
-
-    def _run_dde_integrate(self, sys_dde, cfg):
-        try:
-            from dynanasys import dde as _dde
-            ts, X = sys_dde.integrate(cfg["t_end"], x0=cfg["x0"],
-                                      h=cfg["h"])
-            X = np.atleast_2d(np.asarray(X, dtype=float))
-            x0v = (np.asarray(cfg["x0"], float) if cfg["x0"] is not None
-                   else np.asarray([sys_dde.hist[v]
-                                    for v in sys_dde.variables], float))
-            figs = _dde.dde_figures(ts, X, sys_dde.variables)
-            head = (f"时滞积分: τ = {sys_dde.tau:g}, h = {cfg['h']:g}, "
-                    f"T = {cfg['t_end']:g}, {len(ts)} 个网格点\n"
-                    f"x(0) = "
-                    + np.array2string(x0v, precision=6, suppress_small=True)
-                    + "\nx(T) = "
-                    + np.array2string(X[-1], precision=6,
-                                      suppress_small=True))
-            self.msgq.put(("dde", figs, head))
-        except Exception:
-            import traceback
-            self.msgq.put(("dde", [],
-                           "[错误] " + traceback.format_exc(limit=4)))
-
-    def on_dde_roots(self):
-        """B5 特征根表 + 稳定判据(闭合围线辐角原理, 计数精确)"""
-        if not self._require_idle():
-            return
-        got = self._dde_common()
-        if got is None:
-            return
-        sys_dde, cfg = got
-        self._start_panel_run(
-            ("dde_cont_btn", "dde_int_btn", "dde_roots_btn"),
-            f"[B5 DDE] 特征根 / 稳定性(@ {cfg['pname']} = 规格值) …")
-        self.worker = threading.Thread(target=self._run_dde_roots,
-                                       args=(sys_dde, cfg), daemon=True)
-        self.worker.start()
-
-    def _run_dde_roots(self, sys_dde, cfg):
-        try:
-            from dynanasys import dde as _dde
-            from dynanasys.normalform import find_equilibrium_at, \
-                find_equilibrium
-            from dynanasys import floquet
-            names = sys_dde.eq_system.param_names
-            x = np.asarray(cfg["guess"], float)
-            ok = False
-            if cfg["pname"] in names:
-                xr, ok = find_equilibrium_at(
-                    sys_dde.eq_system, cfg["pname"],
-                    sys_dde.eq_system.params[cfg["pname"]], x)
-                if ok:
-                    x = np.asarray(xr, float)
-            if not ok:
-                P = [sys_dde.eq_system.params[p] for p in names]
-                f, jac = floquet.system_fjac(sys_dde.eq_system, P)
-                xr = find_equilibrium(f, jac, x)
-                if xr is not None:
-                    x, ok = np.asarray(xr, float), True
-            txt = _dde.stability_report(sys_dde, x)
-            head = ("平衡点(规格参数值下牛顿精解): "
-                    + np.array2string(x, precision=8, suppress_small=True)
-                    + ("  [已收敛]" if ok else "  [未收敛, 按给定初值计算]"))
-            self.msgq.put(("dde", [], head + "\n\n" + txt))
-        except Exception:
-            import traceback
-            self.msgq.put(("dde", [],
-                           "[错误] " + traceback.format_exc(limit=4)))
-
-    # ==================================================================
-    # B6 · PDE-lite 线法（dynsys13 4.0 专属）
-    # ==================================================================
-    def _set_pde_result(self, txt):
-        self.pde_result.configure(state=tk.NORMAL)
-        self.pde_result.delete("1.0", tk.END)
-        self.pde_result.insert("1.0", txt)
-        self.pde_result.configure(state=tk.DISABLED)
-
-    def _read_pde_sys(self):
-        """解析 B6 规格文本框; 失败弹警告并返回 None"""
-        from dynanasys import pdelite as _pl
-        try:
-            return _pl.MOLSystem(text=self.pde_spec.get("1.0", tk.END))
-        except EquationParseError as exc:
-            messagebox.showwarning("B6 · PDE-lite", f"规格解析失败: {exc}")
-            return None
-
-    def _pde_common(self):
-        """读取并校验延拓共用输入; 返回 (sys, cfg) 或 None"""
-        sys_pde = self._read_pde_sys()
-        if sys_pde is None:
-            return None
-        pname = self.pde_pname_var.get().strip()
-        if pname not in sys_pde.param_names:
-            messagebox.showwarning(
-                "B6 · PDE-lite",
-                f"参数 '{pname}' 不在参数表 {sys_pde.param_names}")
-            return None
-        try:
-            mu0 = float(self.pde_mu0_var.get())
-            mu1 = float(self.pde_mu1_var.get())
-            ds0 = float(self.pde_ds_var.get() or "0.05")
-        except ValueError as exc:
-            messagebox.showwarning("B6 · PDE-lite", f"数值格式错: {exc}")
-            return None
-        if ds0 <= 0:
-            messagebox.showwarning("B6 · PDE-lite", "步长 ds0 必须为正")
-            return None
-        return sys_pde, {"pname": pname, "mu0": mu0, "mu1": mu1,
-                         "ds0": ds0}
-
-    @staticmethod
-    def _pde_stable_dt(sys_pde):
-        """显式 RK4 稳定步长: dt = 0.35·h²/D(D 取扩散类参数)"""
-        names = [p for p in sys_pde.param_names
-                 if p.strip().lower() in ("d", "nu", "kappa", "k", "diff",
-                                          "diffusivity", "epsilon")]
-        vals = [abs(float(sys_pde.params[p])) for p in names
-                if p in sys_pde.params]
-        if not vals:
-            vals = [abs(float(v)) for v in sys_pde.params.values()] or [1.0]
-        return 0.35 * sys_pde.h ** 2 / max(max(vals), 1e-12)
-
-    def on_pde_eq(self):
-        """B6 平衡点(阻尼牛顿 + PDE 流预热兜底) + 线法 Jacobian 稳定性"""
-        if not self._require_idle():
-            return
-        sys_pde = self._read_pde_sys()
-        if sys_pde is None:
-            return
-        self._start_panel_run(("pde_eq_btn", "pde_cont_btn", "pde_ts_btn"),
-                              "[B6 PDE] 平衡点 / 稳定性 …")
-        self.worker = threading.Thread(target=self._run_pde_eq,
-                                       args=(sys_pde,), daemon=True)
-        self.worker.start()
-
-    def _run_pde_eq(self, sys_pde):
-        try:
-            from dynanasys import pdelite as _pl
-            x = _pl.equilibrium_newton(sys_pde)
-            if x is None:
-                self.msgq.put(("pde", [],
-                               "[未收敛] 阻尼牛顿 + PDE 流预热均未达到容差; "
-                               "可尝试调整初值或参数"))
-                return
-            txt, _ev = _pl.equilibrium_report(sys_pde, x)
-            prof = sys_pde.profile(x)[0]
-            head = (f"平衡点(牛顿收敛, 残差 "
-                    f"{float(np.abs(sys_pde.f(0.0, x)).max()):.2e})\n"
-                    f"  剖面 min/max = {prof.min():.6g} / {prof.max():.6g}")
-            self.msgq.put(("pde", [], head + "\n\n" + txt))
-        except Exception:
-            import traceback
-            self.msgq.put(("pde", [],
-                           "[错误] " + traceback.format_exc(limit=4)))
-
-    def on_pde_cont(self):
-        """B6 平凡分支延拓(直接用 A1 伪弧长延拓器)"""
-        if not self._require_idle():
-            return
-        got = self._pde_common()
-        if got is None:
-            return
-        sys_pde, cfg = got
-        cfg["guess"] = np.zeros(sys_pde.dim)     # 平凡分支(零剖面)
-        self._start_panel_run(
-            ("pde_eq_btn", "pde_cont_btn", "pde_ts_btn"),
-            f"[B6 PDE] 延拓 {cfg['pname']} ∈ "
-            f"[{cfg['mu0']:g}, {cfg['mu1']:g}] …")
-        self.worker = threading.Thread(target=self._run_pde_cont,
-                                       args=(sys_pde, cfg), daemon=True)
-        self.worker.start()
-
-    def _run_pde_cont(self, sys_pde, cfg):
-        try:
-            from dynanasys import pdelite as _pl
-            res = _pl.continue_branch(
-                sys_pde, cfg["pname"], cfg["mu0"], cfg["mu1"],
-                cfg["guess"], ds0=cfg["ds0"],
-                should_stop=(lambda: bool(self.token.cancelled)))
-            self.msgq.put(("pde", [], _pl.report(res)))
-        except EquationParseError as exc:
-            self.msgq.put(("pde", [], f"[错误] {exc}"))
-        except Exception:
-            import traceback
-            self.msgq.put(("pde", [],
-                           "[错误] " + traceback.format_exc(limit=4)))
-
-    def on_pde_ts(self):
-        """B6 时间序列(显式 RK4, 稳定步长自动取) + 剖面图"""
-        if not self._require_idle():
-            return
-        sys_pde = self._read_pde_sys()
-        if sys_pde is None:
-            return
-        try:
-            t_end = float(self.pde_tend_var.get() or "20")
-        except ValueError as exc:
-            messagebox.showwarning("B6 · PDE-lite", f"数值格式错: {exc}")
-            return
-        if t_end <= 0:
-            messagebox.showwarning("B6 · PDE-lite", "T 必须为正")
-            return
-        dt = self._pde_stable_dt(sys_pde)
-        n_step = int(round(t_end / dt))
-        if n_step > 300000:
-            messagebox.showwarning(
-                "B6 · PDE-lite",
-                f"步数过多({n_step}, dt = {dt:g}): 请减小 T")
-            return
-        cfg = {"t_end": t_end, "dt": dt}
-        self._start_panel_run(
-            ("pde_eq_btn", "pde_cont_btn", "pde_ts_btn"),
-            f"[B6 PDE] 时间序列 T = {t_end:g}, dt = {dt:g} …")
-        self.worker = threading.Thread(target=self._run_pde_ts,
-                                       args=(sys_pde, cfg), daemon=True)
-        self.worker.start()
-
-    def _run_pde_ts(self, sys_pde, cfg):
-        try:
-            from dynanasys import pdelite as _pl
-            from dynanasys import engine as _eng
-            ic = sys_pde.initial_state()
-            ts, tr = _eng.simulate(sys_pde, ic, t_end=cfg["t_end"],
-                                   n_points=600, dt=cfg["dt"])
-            tr = np.asarray(tr)
-            if tr.shape[0] != sys_pde.dim:      # 容错朝向
-                tr = tr.T
-            figs = _pl.figures(sys_pde, ts, tr, n_show=5)
-            p0 = sys_pde.profile(ic)[0]
-            p1 = sys_pde.profile(tr[:, -1])[0]
-            head = (f"时间序列: T = {cfg['t_end']:g}, dt = {cfg['dt']:g}, "
-                    f"{len(ts)} 个输出点\n"
-                    f"  初值剖面 min/max = {p0.min():.6g} / {p0.max():.6g}\n"
-                    f"  末态剖面 min/max = {p1.min():.6g} / {p1.max():.6g}")
-            self.msgq.put(("pde", figs, head))
-        except Exception:
-            import traceback
-            self.msgq.put(("pde", [],
-                           "[错误] " + traceback.format_exc(limit=4)))
-
-    # ==================================================================
-    # v1.2: 「绘图设置」页签
-    # ==================================================================
-    def _build_style_tab(self, nb):
-        """绘图设置页: 全局基准 + 坐标轴(逐图类型) + 曲线(逐初值点)
-
-        布局对照需求表:
-          坐标轴设置 —— 每类图一行, 可设 样式/粗细/颜色;
-          图形设置   —— 每个初值点一行, 可设 颜色/线型/粗细。
-        初值点行数随「系统定义」里的初值组数动态增减。
-        """
-        from dynanasys import plotting as _pl
-
-        f = ttk.Frame(nb, padding=8)
-        nb.add(f, text="绘图设置")
-        self._style_nb = nb
-        self._style_tab = f
-
-        top = ttk.Frame(f)
-        top.pack(fill=tk.X, pady=(0, 4))
-        ttk.Label(top, foreground="#555",
-                  text="默认状态完全沿用内置设置(红/蓝/绿、实线/点画线/虚线、"
-                       "四边框、Times 12pt), 与 v1.1 出图一致; "
-                       "只有改动过的项才会覆盖内置值。").pack(
-            anchor=tk.W)
-
-        # ---------- 操作按钮 ----------
-        bar = ttk.Frame(f)
-        bar.pack(fill=tk.X, pady=(0, 6))
-        ttk.Button(bar, text="恢复默认", width=11,
-                   command=self.on_style_reset).pack(side=tk.LEFT, padx=(0, 4))
-        ttk.Button(bar, text="导入配置…", width=11,
-                   command=self.on_style_load).pack(side=tk.LEFT, padx=4)
-        ttk.Button(bar, text="导出配置…", width=11,
-                   command=self.on_style_save).pack(side=tk.LEFT, padx=4)
-        ttk.Button(bar, text="预览效果", width=11,
-                   command=self.on_style_preview).pack(side=tk.LEFT, padx=4)
-        self.style_status = tk.StringVar(value="当前: 内置默认设置")
-        ttk.Label(bar, textvariable=self.style_status,
-                  foreground="#666").pack(side=tk.LEFT, padx=(12, 0))
-
-        # ---------- 画布: 左侧设置, 右侧预览(可拖动分隔条) ----------
-        # 用 ttk.PanedWindow 而非固定宽度: 之前设置区固定 210px 且不参与
-        # expand, 剩余宽度全被预览区吃掉, 造成"设置框很窄、预览区过大"的失衡。
-        # 现在: 两侧都有合理初始宽度 + 分隔条可拖, 用户能自己调配比。
-        body = ttk.PanedWindow(f, orient=tk.HORIZONTAL)
-        body.pack(fill=tk.BOTH, expand=True)
-
-        # ---- 左: 设置区 ----
-        left = ttk.Frame(body, padding=(4, 4))
-        canvas = tk.Canvas(left, width=300, highlightthickness=0,
-                           background="#f0f0f0")
-        sbar = ttk.Scrollbar(left, orient=tk.VERTICAL, command=canvas.yview)
-        inner = ttk.Frame(canvas, padding=(4, 4))
-        iid = canvas.create_window((0, 0), window=inner, anchor=tk.NW)
-        inner.bind("<Configure>",
-                   lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
-        canvas.bind("<Configure>",
-                    lambda e: canvas.itemconfigure(iid, width=e.width))
-        canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        sbar.pack(side=tk.RIGHT, fill=tk.Y)
-        inner.bind("<MouseWheel>",
-                   lambda e: canvas.yview_scroll(-1 * (e.delta // 120), "units"))
-
-        # ---- 右: 预览区 ----
-        pv = ttk.LabelFrame(body, text="预览")
-        pv.pack_propagate(False)
-        preview_hint = ttk.Label(pv, text="点「预览效果」查看当前设置下的样子",
-                                 foreground="#888")
-
-        # 两侧初始宽度: 设置区约占 45%, 预览区 55%
-        # (权重会自动按 body 实际宽度分配)
-        try:
-            body.add(left, weight=45)
-            body.add(pv, weight=55)
-        except Exception:
-            body.add(left)
-            body.add(pv)
-        self._style_paned = body
-        self._style_left = left
-        self._style_preview = pv
-
-        # ===== 1. 全局基准 =====
-        g = ttk.LabelFrame(inner, text="全局基准")
-        g.pack(fill=tk.X, pady=(0, 8))
-
-        r = 0
-        ttk.Label(g, text="配色方案:").grid(row=r, column=0, sticky=tk.W)
-        self.style_palette = tk.StringVar(value="经典红蓝绿")
-        cb = ttk.Combobox(g, textvariable=self.style_palette, width=14,
-                          state="readonly",
-                          values=list(_pl.PALETTES.keys()))
-        cb.grid(row=r, column=1, sticky=tk.W, padx=4)
-        self.style_palette_note = tk.StringVar(
-            value=_pl.PALETTES["经典红蓝绿"]["note"])
-        ttk.Label(g, textvariable=self.style_palette_note,
-                  foreground="#888").grid(row=r, column=2, sticky=tk.W)
-        cb.bind("<<ComboboxSelected>>", self._on_palette_changed)
-
-        r += 1
-        ttk.Label(g, text="字体:").grid(row=r, column=0, sticky=tk.W)
-        self.style_font = tk.StringVar(value="Times/宋体")
-        ttk.Combobox(g, textvariable=self.style_font, width=14, state="readonly",
-                     values=list(_pl.FONTS.keys())).grid(
-            row=r, column=1, sticky=tk.W, padx=4)
-
-        r += 1
-        ttk.Label(g, text="线型方案:").grid(row=r, column=0, sticky=tk.W)
-        self.style_linestyles = tk.StringVar(value="实线/点画线/虚线")
-        ttk.Combobox(g, textvariable=self.style_linestyles, width=14,
-                     state="readonly",
-                     values=list(_pl.LINE_STYLES.keys())).grid(
-            row=r, column=1, sticky=tk.W, padx=4)
-
-        r += 1
-        ttk.Label(g, text="图例位置:").grid(row=r, column=0, sticky=tk.W)
-        self.style_legend_pos = tk.StringVar(value="框内顶部")
-        ttk.Combobox(g, textvariable=self.style_legend_pos, width=14,
-                     state="readonly",
-                     values=list(_pl.LEGEND_POS.keys())).grid(
-            row=r, column=1, sticky=tk.W, padx=4)
-
-        r += 1
-        ttk.Label(g, text="背景色:").grid(row=r, column=0, sticky=tk.W)
-        self.style_bg = tk.StringVar(value="white")
-        ttk.Combobox(g, textvariable=self.style_bg, width=14,
-                     values=["white", "#f5f5f5", "#202020", "#000000",
-                             "浅灰", "米黄"]).grid(
-            row=r, column=1, sticky=tk.W, padx=4)
-
-        # 数值项用 Spinbox, 三只并排 —— 用独立子帧 + pack 紧凑排列。
-        # 之前直接挂在 g 的网格上, 会被「配色方案」旁边的长说明列撑开,
-        # 导致「轴线宽」漂到很远的右侧; pack 排列则始终紧跟「曲线线宽」。
-        r += 1
-        numrow = ttk.Frame(g)
-        numrow.grid(row=r, column=0, columnspan=6, sticky=tk.W)
-        for key, label, default, lo, hi, inc in [
-                ("style_font_size", "字号:", 12, 4, 30, 1),
-                ("style_line_width", "曲线线宽:", 1.0, 0.2, 8.0, 0.1),
-                ("style_axes_lw", "轴线宽:", 1.4, 0.2, 8.0, 0.1)]:
-            ttk.Label(numrow, text=label).pack(side=tk.LEFT)
-            var = tk.StringVar(value=str(default))
-            setattr(self, key + "_var", var)
-            ttk.Spinbox(numrow, textvariable=var, width=5, from_=lo, to=hi,
-                        increment=inc).pack(side=tk.LEFT, padx=(0, 10))
-
-        r += 1
-        self.style_grid = tk.BooleanVar(value=False)
-        ttk.Checkbutton(g, text="显示网格", variable=self.style_grid).grid(
-            row=r, column=0, sticky=tk.W)
-        self.style_markers = tk.BooleanVar(value=False)
-        ttk.Checkbutton(g, text="曲线带标记点",
-                        variable=self.style_markers).grid(
-            row=r, column=2, sticky=tk.W)
-
-        # ===== 2. 坐标轴设置(逐图类型) =====
-        axl = ttk.LabelFrame(inner, text="坐标轴设置 (逐图类型)")
-        axl.pack(fill=tk.X, pady=(0, 8))
-        # 表头(6 列: 图类型/样式/线型/粗细/颜色/箭头)
-        hdr = ("图类型", "样式", "线型", "粗细", "颜色", "箭头")
-        for c, h in enumerate(hdr):
-            ttk.Label(axl, text=h, foreground="#555",
-                      font=("Microsoft YaHei", 9, "bold")).grid(
-                row=0, column=c, sticky=tk.W, padx=3)
-        self._axis_rows = {}
-        for i, (_key, label) in enumerate(_pl.FIG_KINDS, start=1):
-            ttk.Label(axl, text=label).grid(row=i, column=0, sticky=tk.W,
-                                            padx=3)
-            # 框型: 四边框 / 左下框 / 十字形(过原点) / 无边框
-            v_box = tk.StringVar(value="四边框")
-            v_ls = tk.StringVar(value="实线")
-            v_lw = tk.StringVar(value="")      # 空 = 跟随全局
-            v_c = tk.StringVar(value="")       # 空 = 黑
-            v_ar = tk.BooleanVar(value=False)  # 十字形时轴端加箭头
-            cb_box = ttk.Combobox(axl, textvariable=v_box, width=13,
-                                  state="readonly",
-                                  values=list(_pl.AXIS_FRAMES.values()))
-            cb_box.grid(row=i, column=1, sticky=tk.W)
-            cb_ls = ttk.Combobox(axl, textvariable=v_ls, width=7,
-                                 state="readonly",
-                                 values=list(_pl.AXIS_LINESTYLES.keys()))
-            cb_ls.grid(row=i, column=2, sticky=tk.W)
-            e_lw = ttk.Entry(axl, textvariable=v_lw, width=5)
-            e_lw.grid(row=i, column=3, sticky=tk.W, padx=2)
-            e_c = ttk.Entry(axl, textvariable=v_c, width=8)
-            e_c.grid(row=i, column=4, sticky=tk.W, padx=2)
-            # 箭头列: 只对「十字形」有意义, 故用窄复选框
-            cb_ar = ttk.Checkbutton(axl, text="箭头", variable=v_ar,
-                                    width=4)
-            cb_ar.grid(row=i, column=5, sticky=tk.W)
-            self._axis_rows[_key] = {"boxed": v_box, "linestyle": v_ls,
-                                     "linewidth": v_lw, "color": v_c,
-                                     "arrow": v_ar}
-
-        # ===== 3. 图形设置(逐初值点) =====
-        sl = ttk.LabelFrame(inner, text="图形设置 (逐初值点)")
-        sl.pack(fill=tk.X, pady=(0, 6))
-        for c, h in enumerate(("初值点", "颜色", "线型", "粗细")):
-            ttk.Label(sl, text=h, foreground="#555",
-                      font=("Microsoft YaHei", 9, "bold")).grid(
-                row=0, column=c, sticky=tk.W, padx=3)
-        self._series_rows = []
-        self._series_parent = sl
-        self._rebuild_series_rows(3, parent=sl)
-
-        # 提示
-        ttk.Label(inner, foreground="#888",
-                  text="颜色下拉可选常用色, 也可手动输入: #rrggbb / #rgb / "
-                       "255,0,0 / red / OrangeRed / 红 / 黑 均可; "
-                       "留空 = 跟随配色方案。"
-                       "\n轴「粗细」与「颜色」留空 = 跟随全局基准。"
-                       "初值点行数会随「系统定义」的初值组数自动增减。",
-                  justify=tk.LEFT).pack(anchor=tk.W)
-
-        # ---------- 右侧预览区内部(容器 pv 已在上面建好) ----------
-        self.style_preview_label = ttk.Label(pv, anchor=tk.CENTER,
-                                             background="#ffffff")
-        self.style_preview_label.pack(fill=tk.BOTH, expand=True, padx=6,
-                                      pady=6)
-        preview_hint.pack(pady=(0, 6))
-
-    # ------------------------------------------------------------------
-    def _rebuild_series_rows(self, n, parent=None):
-        """按初值组数重建「图形设置」的行(保留已有取值)
-
-        parent 缺省时从已有行推断; 首次调用(还没有行)必须显式给出父容器。
-        """
-        old = []
-        for row in getattr(self, "_series_rows", []):
-            old.append({k: v.get() for k, v in row.items() if k != "frame"})
-        for row in getattr(self, "_series_rows", []):
-            try:
-                row["frame"].destroy()
-            except Exception:
-                pass
-        self._series_rows = []
-        if parent is None:
-            if old:
-                # 已销毁, 无法再取 master —— 用缓存的容器
-                parent = getattr(self, "_series_parent", None)
-        if parent is None:
-            return
-        from dynanasys import plotting as _pl
-        ls_choices = list(_pl.SINGLE_LINESTYLES.keys()) + [""]
-        for i in range(max(1, int(n))):
-            fr = ttk.Frame(parent)
-            fr.grid(row=i + 1, column=0, columnspan=4, sticky=tk.W)
-            vals = old[i] if i < len(old) else {"color": "", "linestyle": "",
-                                                 "linewidth": ""}
-            v_c = tk.StringVar(value=vals["color"])
-            v_ls = tk.StringVar(value=vals["linestyle"])
-            v_lw = tk.StringVar(value=vals["linewidth"])
-            ttk.Label(fr, text=f"初值点 {i+1}").pack(side=tk.LEFT, padx=(0, 6))
-            # 颜色: 可编辑下拉框 —— 常用色点选, 也接受手动输入
-            # (#rrggbb / #rgb / "r,g,b" / 英文色名 / 中文色名, 见 plotting._hex2rgb)
-            cb_c = ttk.Combobox(fr, textvariable=v_c, width=9,
-                                values=_pl.COMMON_COLORS)
-            cb_c.pack(side=tk.LEFT, padx=2)
-            cb = ttk.Combobox(fr, textvariable=v_ls, width=6,
-                              state="readonly", values=ls_choices)
-            cb.pack(side=tk.LEFT, padx=2)
-            ttk.Entry(fr, textvariable=v_lw, width=5).pack(side=tk.LEFT,
-                                                           padx=2)
-            self._series_rows.append({"frame": fr, "color": v_c,
-                                      "linestyle": v_ls, "linewidth": v_lw})
-
-    # ------------------------------------------------------------------
-    def _on_palette_changed(self, _evt=None):
-        """切换配色方案时更新旁边那行说明"""
-        try:
-            from dynanasys import plotting as _pl
-            note = _pl.PALETTES.get(self.style_palette.get(), {}).get("note", "")
-            self.style_palette_note.set(note)
-        except Exception:
-            pass
-
-    # ------------------------------------------------------------------
-    def on_style_reset(self):
-        """恢复内置默认设置"""
-        from dynanasys import plotting as _pl
-        _pl.reset_style()
-        self._load_style_into_widgets(_pl.DEFAULT_STYLE)
-        self.style_status.set("当前: 已恢复内置默认设置")
-        self.on_style_preview()
 
     # ------------------------------------------------------------------
     def _collect_style(self):
-        """把界面上的绘图设置收集成一个 PlotStyle 对象"""
-        from dynanasys import plotting as _pl
-        st = _pl.PlotStyle(
-            palette=self.style_palette.get(),
-            font=self.style_font.get(),
-            line_styles=self.style_linestyles.get(),
-            legend_pos=self.style_legend_pos.get(),
-            background=self.style_bg.get(),
-            show_grid=bool(self.style_grid.get()),
-            markers=bool(self.style_markers.get()),
-        )
-        # 数值项: 解析失败则沿用内置默认, 不打断用户
-        def num(var_get, default):
-            try:
-                return float(var_get())
-            except Exception:
-                return default
-        st.font_size = num(self.style_font_size_var.get, st.font_size)
-        st.line_width = num(self.style_line_width_var.get, st.line_width)
-        st.axes_linewidth = num(self.style_axes_lw_var.get, st.axes_linewidth)
+        """把界面上的绘图设置收集成一个 PlotStyle 对象
+
+        三块面板出口合并（方案A）:
+          StylePanel.collect()             本页全局基准+坐标轴+曲线
+          AnalysisPanel.scatter_style()   基础分析页散点图样式
+          ExtPanel.pl_colors()             扩展分析页参数平面色区
+        对外返回值与旧版完全一致。
+        """
+        st = self.style.collect()
 
         # 散点图(庞加莱/分岔)的点型/颜色/大小; 大小空/非法 -> None(内置默认)
-        st.pc_marker = self.pc_marker_var.get().strip() or "点"
-        st.pc_color = self.pc_color_var.get().strip()   # 空=跟随配色方案
-        st.pc_size = num(self.pc_size_var.get, None)
-        st.bf_marker = self.bf_marker_var.get().strip() or "圆圈"
-        st.bf_color = self.bf_color_var.get().strip()
-        st.bf_size = num(self.bf_size_var.get, None)
-        # 分岔图·初值点2 (v3.6.3): 留空 = 沿用初值点1/内置默认
-        st.bf_marker2 = self.bf_marker2_var.get().strip()
-        st.bf_color2 = self.bf_color2_var.get().strip()
-        st.bf_size2 = num(self.bf_size2_var.get, None)
+        _sc = self.analysis.scatter_style()
+        st.pc_marker = _sc["pc_marker"]
+        st.pc_color = _sc["pc_color"]        # 空=跟随配色方案
+        st.pc_size = _sc["pc_size"]
+        st.bf_marker = _sc["bf_marker"]
+        st.bf_color = _sc["bf_color"]
+        st.bf_size = _sc["bf_size"]
+        # 分岔图·初值点2 (v2.6.3): 留空 = 沿用初值点1/内置默认
+        st.bf_marker2 = _sc["bf_marker2"]
+        st.bf_color2 = _sc["bf_color2"]
+        st.bf_size2 = _sc["bf_size2"]
         # 参数平面负/正两块色区的颜色 (v1.5.2): 留空 = 内置色标
-        st.pl_neg_color = self.pl_neg_color_var.get().strip()
-        st.pl_pos_color = self.pl_pos_color_var.get().strip()
-
-        # 逐图类型的坐标轴
-        for key, row in self._axis_rows.items():
-            a = _pl.AxisStyle()
-            # 框型: 界面存的是中文显示名, 需反查内部值
-            fr_label = row["boxed"].get()
-            a.frame = next((k for k, v in _pl.AXIS_FRAMES.items()
-                            if v == fr_label), "boxed")
-            a.boxed = (a.frame == "boxed")       # 保留旧属性兼容
-            a.arrow = bool(row["arrow"].get())
-            ls = row["linestyle"].get()
-            a.linestyle = _pl.AXIS_LINESTYLES.get(ls, ls or "-")
-            lw = row["linewidth"].get().strip()
-            a.linewidth = float(lw) if lw else None
-            c = row["color"].get().strip()
-            a.color = c if c else "black"
-            # 只有偏离内置默认才算"用户设置", 否则回落内置, 保证默认一致
-            st.axis_styles[key] = a
-        # 逐初值点的曲线
-        for i, row in enumerate(self._series_rows):
-            s = _pl.SeriesStyle()
-            c = row["color"].get().strip()
-            s.color = c if c else None
-            ls = row["linestyle"].get().strip()
-            s.linestyle = _pl.SINGLE_LINESTYLES.get(ls) if ls else None
-            lw = row["linewidth"].get().strip()
-            s.linewidth = float(lw) if lw else None
-            if i < len(st.series_styles):
-                st.series_styles[i] = s
+        st.pl_neg_color, st.pl_pos_color = self.ext.pl_colors()
         return st
 
-    # ------------------------------------------------------------------
-    def _load_style_into_widgets(self, st):
-        """把一个 PlotStyle 对象回填到界面控件"""
-        from dynanasys import plotting as _pl
-        self.style_palette.set(st.palette)
-        self.style_font.set(st.font)
-        self.style_linestyles.set(st.line_styles)
-        self.style_legend_pos.set(st.legend_pos)
-        self.style_bg.set(st.background)
-        self.style_grid.set(bool(st.show_grid))
-        self.style_markers.set(bool(st.markers))
-        self.style_font_size_var.set(str(st.font_size))
-        self.style_line_width_var.set(str(st.line_width))
-        self.style_axes_lw_var.set(str(st.axes_linewidth))
-        # 散点图(庞加莱/分岔)的点型/颜色/大小
-        self.pc_marker_var.set(getattr(st, "pc_marker", "点"))
-        self.pc_color_var.set(getattr(st, "pc_color", "黑") or "")
-        _pc_sz = getattr(st, "pc_size", None)
-        self.pc_size_var.set("" if _pc_sz is None else f"{_pc_sz:g}")
-        self.bf_marker_var.set(getattr(st, "bf_marker", "圆圈"))
-        self.bf_color_var.set(getattr(st, "bf_color", "黑") or "")
-        _bf_sz = getattr(st, "bf_size", None)
-        self.bf_size_var.set("" if _bf_sz is None else f"{_bf_sz:g}")
-        # 分岔图·初值点2 (v3.6.3)
-        self.bf_marker2_var.set(getattr(st, "bf_marker2", "") or "")
-        self.bf_color2_var.set(getattr(st, "bf_color2", "") or "")
-        _bf2_sz = getattr(st, "bf_size2", None)
-        self.bf_size2_var.set("" if _bf2_sz is None else f"{_bf2_sz:g}")
-        # 参数平面负/正两块色区的颜色 (v1.5.2)
-        self.pl_neg_color_var.set(getattr(st, "pl_neg_color", "") or "")
-        self.pl_pos_color_var.set(getattr(st, "pl_pos_color", "") or "")
-        # 坐标轴
-        rev_ls = {v: k for k, v in _pl.AXIS_LINESTYLES.items()}
-        for key, row in self._axis_rows.items():
-            a = st.axis_for(key)
-            row["boxed"].set(_pl.AXIS_FRAMES.get(
-                getattr(a, "frame", "boxed"), "四边框"))
-            row["arrow"].set(bool(getattr(a, "arrow", False)))
-            row["linestyle"].set(rev_ls.get(a.linestyle, "实线"))
-            row["linewidth"].set("" if a.linewidth is None
-                                 else str(a.linewidth))
-            row["color"].set("" if str(a.color) == "black" else str(a.color))
-        # 初值点
-        rev_sls = {v: k for k, v in _pl.SINGLE_LINESTYLES.items()}
-        for i, row in enumerate(self._series_rows):
-            s = st.series_for(i)
-            row["color"].set("" if not s.color else str(s.color))
-            row["linestyle"].set(rev_sls.get(s.linestyle, ""))
-            row["linewidth"].set("" if s.linewidth is None else str(s.linewidth))
 
-    # ------------------------------------------------------------------
-    def on_style_preview(self):
-        """按当前设置画一张示例图, 贴在右侧预览区"""
-        from dynanasys import plotting as _pl
-        try:
-            st = self._collect_style()
-        except Exception as exc:
-            messagebox.showerror("设置错误", f"绘图设置有误: {exc}")
-            return
-        errs = st.validate()
-        if errs:
-            messagebox.showerror("设置错误", "绘图设置有误:\n" + "\n".join(errs))
-            return
-        try:
-            import io
-            from dynanasys import plotting as _pl2
-            figs = _style_sample_figs(st)
-            buf = io.BytesIO()
-            _name, fig = figs[0]
-            _pl2._ensure_canvas(fig)
-            # 十字形: 存盘前隐去原点 "0" 标签(预览不走 finish, 需自行调用)。
-            # 只处理标记为十字形的轴, 不改普通图的默认出图。
-            from dynanasys.plotting import _hide_zero_tick_label as _hz
-            for _a in fig.axes:
-                if getattr(_a, "_cross_axis", False):
-                    _hz(_a)
-            fig.savefig(buf, format="png", dpi=100,
-                        facecolor=st.background or "white")
-            buf.seek(0)
-            from PIL import Image, ImageTk
-            img = Image.open(buf).copy()
-            photo = ImageTk.PhotoImage(img)
-            self.style_preview_label.configure(image=photo, text="")
-            self.style_preview_label.image = photo   # 防回收
-            self.style_status.set(f"当前: {st.describe()}")
-        except Exception as exc:
-            self.style_status.set("预览失败(不影响正常出图)")
-            self._log(f"[绘图设置] 预览失败: {exc}")
 
-    # ------------------------------------------------------------------
-    def on_style_save(self):
-        """导出当前样式为 JSON"""
-        from dynanasys import plotting as _pl
-        try:
-            st = self._collect_style()
-            errs = st.validate()
-            if errs:
-                messagebox.showerror("设置错误", "\n".join(errs))
-                return
-            path = filedialog.asksaveasfilename(
-                defaultextension=".json",
-                filetypes=[("绘图设置", "*.json")],
-                initialfile="plot_style.json")
-            if not path:
-                return
-            _pl.save_style(path)
-            self.style_status.set(f"已导出: {path}")
-        except Exception as exc:
-            messagebox.showerror("导出失败", str(exc))
 
-    def on_style_load(self):
-        """从 JSON 导入样式"""
-        from dynanasys import plotting as _pl
-        try:
-            path = filedialog.askopenfilename(
-                filetypes=[("绘图设置", "*.json")])
-            if not path:
-                return
-            st = _pl.load_style(path)
-            self._load_style_into_widgets(st)
-            self.style_status.set(f"已载入: {path}")
-            self.on_style_preview()
-        except Exception as exc:
-            messagebox.showerror("载入失败", str(exc))
 
     # ------------------------------------------------------------------
     def _build_result_panel(self, parent):
@@ -3263,26 +586,24 @@ class App(tk.Tk):
         if getattr(self, "_sys_file_path", None):
             self._sys_file_path = None
             self._sync_preset_entry()
-        self.eq_text.delete("1.0", tk.END)
-        self.eq_text.insert("1.0", "\n".join(p.equations))
-        self.var_var.set(", ".join(p.variables))
+        self.sys.eq_text.delete("1.0", tk.END)
+        self.sys.eq_text.insert("1.0", "\n".join(p.equations))
+        self.sys.var_var.set(", ".join(p.variables))
         # 依方程内容自动切换系统类型: 右端含 dW -> 随机; 否则维持/回退整数阶。
-        # (预设载入前用户可能停在「分数阶」或「随机系统」, 不重置会造成
-        #  整数阶预设也弹出随机面板、或分数阶预设 α 被固定为 1。)
         if any("dW" in e for e in p.equations):
-            self.sys_kind.set("sde")
+            self.sys.sys_kind.set("sde")
         elif getattr(p, "alpha", 1.0) < 1.0:
-            self.sys_kind.set("frac")
+            self.sys.sys_kind.set("frac")
         else:
-            self.sys_kind.set("int")
-        self.on_sys_kind()
-        self.alpha_var.set(f"{getattr(p, 'alpha', 1.0):g}")
-        self.ic_text.delete("1.0", tk.END)
-        self.ic_text.insert("1.0", ", ".join(f"{v:g}" for v in p.ic))
+            self.sys.sys_kind.set("int")
+        self.sys.on_sys_kind()
+        self.sys.alpha_var.set(f"{getattr(p, 'alpha', 1.0):g}")
+        self.sys.ic_text.delete("1.0", tk.END)
+        self.sys.ic_text.insert("1.0", ", ".join(f"{v:g}" for v in p.ic))
         # 换预设即重置绘图区间, 终点重新跟随新的积分时长
-        self._plot_t1_manual = False
-        self.plot_t0_var.set("")
-        self.t_end_var.set(f"{p.t_end:g}")
+        self.sys._plot_t1_manual = False
+        self.sys.plot_t0_var.set("")
+        self.sys.t_end_var.set(f"{p.t_end:g}")
         if p.scan_param:
             self.bf_param_var.set(p.scan_param)
             self.le_param_var.set(p.scan_param)
@@ -3305,9 +626,9 @@ class App(tk.Tk):
         if p.note:
             self._log(f"[预设] {p.name}: {p.note}")
         if getattr(self, "note_text", None) is not None:
-            self.note_text.delete("1.0", tk.END)
+            self.sys.note_text.delete("1.0", tk.END)
             if p.note:
-                self.note_text.insert("1.0", p.note)
+                self.sys.note_text.insert("1.0", p.note)
 
     def _warmup_kernels_bg(self):
         """后台预编译当前系统的 numba 核, 消除首次 Lyapunov/积分的 JIT 等待。
@@ -3415,10 +736,10 @@ class App(tk.Tk):
             pc_val = 0.0
         pc_rec = self.pc_rec_var.get().strip() or varnames[0]
         try:
-            t_end = float(self.t_end_var.get())
+            t_end = float(self.sys.t_end_var.get())
         except Exception:
             t_end = 300.0
-        note = self.note_text.get("1.0", tk.END).strip()
+        note = self.sys.note_text.get("1.0", tk.END).strip()
 
         p = models.Preset(
             name=name, equations=eqs, variables=varnames, params=params,
@@ -3548,11 +869,8 @@ class App(tk.Tk):
         except ValueError as exc:
             messagebox.showerror("变量错误", str(exc))
             return
-        varnames = self._get_varnames(len(eqs))
         names = scan_parameters(eqs, varnames)
-        if self.sys_kind.get() == "sde":
-            # 噪声符号 dW / dW1 / dW2 ... 不是待求值的参数, 要从列表剔除,
-            # 否则界面会多出一堆 "dW1 = 1.0" 的输入框。
+        if self.sys.sys_kind.get() == "sde":
             import re as _re
             names = [n for n in names
                      if not _re.fullmatch(r"dW\d*", n)]
@@ -3564,16 +882,16 @@ class App(tk.Tk):
             self._log("[识别] 方程中没有自由参数(可把某个系数改写成参数名)")
 
     def _rebuild_param_entries(self, names, old):
-        for w in self.param_frame.winfo_children():
+        for w in self.sys.param_frame.winfo_children():
             w.destroy()
         self.param_vars = {}
         if not names:
-            ttk.Label(self.param_frame, text="(无)",
+            ttk.Label(self.sys.param_frame, text="(无)",
                       foreground="#888").pack(anchor=tk.W)
             return
         for i, nm in enumerate(names):
             r, c = divmod(i, 4)
-            cell = ttk.Frame(self.param_frame)
+            cell = ttk.Frame(self.sys.param_frame)
             cell.grid(row=r, column=c, sticky=tk.W, padx=(0, 14), pady=2)
             ttk.Label(cell, text=nm + " =").pack(side=tk.LEFT)
             var = tk.StringVar(value=old.get(nm, "1.0"))
@@ -3631,35 +949,49 @@ class App(tk.Tk):
         if getattr(self, "cb_fast", None):
             n2 = dim * (dim - 1) // 2
             n3 = dim * (dim - 1) * (dim - 2) // 6 if dim >= 3 else 0
-            self.cb_fast[0].configure(text=f"时序图 ({dim} 张)")
-            self.cb_fast[1].configure(text=f"相平面图 ({n2} 张)")
-            self.cb_fast[2].configure(
+            self.analysis.cb_fast[0].configure(text=f"时序图 ({dim} 张)")
+            self.analysis.cb_fast[1].configure(text=f"相平面图 ({n2} 张)")
+            self.analysis.cb_fast[2].configure(
                 text=f"三维相图 ({n3} 张)" if n3 else "三维相图 (需 ≥3 维)")
         opts = list(self.var_list) + [str(i) for i in range(dim)]
         for cb_name in ("pc_plane_cb", "pc_rec_cb",
                         "bif_plane_cb", "bif_rec_cb",
                         "cx_var_cb", "cx_pc_var_cb"):
-            cb = getattr(self, cb_name, None)
+            # 名字可能带面板前缀("codim.xxx") —— 面板搬走后其控件
+            # 不在 App 上, 故须先取面板实例再取属性。
+            _own = self
+            if "." in cb_name:
+                _pn, cb_name = cb_name.split(".", 1)
+                _own = getattr(self, _pn, None)
+            cb = getattr(_own, cb_name, None) if _own else None
             if cb is not None:
                 cur = cb.get()
                 cb.configure(values=opts)
                 if cur not in opts:
                     cb.set(opts[0])
         params = list(self.system.param_names) if self.system else []
-        for cb_name, var_name in (                                  ("bf_param_cb", "bf_param_var"),
+        for cb_name, var_name in (("bf_param_cb", "bf_param_var"),
                                   ("le_param_cb", "le_param_var"),
                                   ("basic_lefix_param_cb",
                                    "basic_lefix_param_var"),
                                   ("bif_param_cb", "bif_param_var"),
-                                  ("codim_param_cb", "codim_p_var"),
-                                  ("a2_param_cb", "a2_param_var"),
-                                  ("cont_p_cb", "cont_p_var"),
-                                  ("codim2_p1_cb", "codim2_p1_var"),
-                                  ("codim2_p2_cb", "codim2_p2_var"),
+                                  ("codim.codim_param_cb", "codim.codim_p_var"),
+                                  ("codim.cont_p_cb", "codim.cont_p_var"),
+                                  ("codim.codim2_p1_cb", "codim.codim2_p1_var"),
+                                  ("codim.codim2_p2_cb", "codim.codim2_p2_var"),
                                   ("cx_scan_param_cb", "cx_scan_param_var")):
-            cb = getattr(self, cb_name, None)
+            # 名字可能带面板前缀("codim.xxx") —— 面板搬走后其控件
+            # 不在 App 上, 故须先取面板实例再取属性。
+            _own = self
+            if "." in cb_name:
+                _pn, cb_name = cb_name.split(".", 1)
+                _own = getattr(self, _pn, None)
+            if "." in var_name:
+                _pn, var_name = var_name.split(".", 1)
+                _own = getattr(self, _pn, None)
+            cb = getattr(_own, cb_name, None) if _own else None
             if cb is not None:
-                cur = getattr(self, var_name).get()
+                cur = getattr(_own, var_name).get()
                 # 分岔扫描额外提供"阶数 α"这一扫描量(Lyapunov 只在 α=1 有定义)
                 opts = list(params) + ["α"] if cb_name == "bf_param_cb" \
                     else list(params)
@@ -3668,44 +1000,44 @@ class App(tk.Tk):
                     cb.set(params[0])
 
         # 引擎③ 分支延拓: 延续参数下拉 + 解析成功后启用按钮
-        _cb = getattr(self, "ocont_param", None)
+        _cb = getattr(self, "cont_param", None)
         if _cb is not None and params and _cb.get() not in params:
             _cb.set(params[0])
-        _cbtn = getattr(self, "ocont_btn", None)
+        _cbtn = getattr(self, "cont_btn", None)
         if _cbtn is not None and params:
             _cbtn.configure(state=tk.NORMAL)
         # A4 双参数扫描: 默认错开选两个不同参数
-        p1cb = getattr(self, "codim2_p1_cb", None)
-        p2cb = getattr(self, "codim2_p2_cb", None)
+        p1cb = getattr(self.codim, "codim2_p1_cb", None)
+        p2cb = getattr(self.codim, "codim2_p2_cb", None)
         if p1cb is not None and p2cb is not None and len(params) >= 2:
-            if self.codim2_p1_var.get() == self.codim2_p2_var.get():
-                p2cb.set(params[1] if self.codim2_p1_var.get() == params[0]
+            if self.codim.codim2_p1_var.get() == self.codim.codim2_p2_var.get():
+                p2cb.set(params[1] if self.codim.codim2_p1_var.get() == params[0]
                          else params[0])
 
     def _set_info(self, text):
-        self.sys_info.configure(state=tk.NORMAL)
-        self.sys_info.delete("1.0", tk.END)
-        self.sys_info.insert("1.0", text)
-        self.sys_info.configure(state=tk.DISABLED)
+        self.sys.sys_info.configure(state=tk.NORMAL)
+        self.sys.sys_info.delete("1.0", tk.END)
+        self.sys.sys_info.insert("1.0", text)
+        self.sys.sys_info.configure(state=tk.DISABLED)
 
     def _set_eq_info(self, text):
-        self.eq_info.configure(state=tk.NORMAL)
-        self.eq_info.delete("1.0", tk.END)
-        self.eq_info.insert("1.0", text)
+        self.sys.eq_info.configure(state=tk.NORMAL)
+        self.sys.eq_info.delete("1.0", tk.END)
+        self.sys.eq_info.insert("1.0", text)
         # 宽度随内容自适应: 取最长行的显示宽度 (汉字按 2 计), 限制在 [20, 110]
         lines = text.splitlines() or [""]
         width = max((sum(2 if ord(ch) > 0x2E7F else 1 for ch in l)
                      for l in lines), default=20)
-        self.eq_info.configure(width=max(20, min(width + 2, 110)))
+        self.sys.eq_info.configure(width=max(20, min(width + 2, 110)))
         # 「稳定性分析」页的镜像(该页可能尚未构建, 故先判存在)
-        mirror = getattr(self, "eq_info_mirror", None)
+        mirror = getattr(self.basic, "eq_info_mirror", None)
         if mirror is not None:
             mirror.configure(state=tk.NORMAL)
             mirror.delete("1.0", tk.END)
             mirror.insert("1.0", text)
             mirror.configure(width=max(20, min(width + 2, 110)))
             mirror.configure(state=tk.DISABLED)
-        self.eq_info.configure(state=tk.DISABLED)
+        self.sys.eq_info.configure(state=tk.DISABLED)
 
     def _update_equilibria(self, system):
         """解析成功后计算平衡点并显示在「分析结果」栏
@@ -3738,10 +1070,6 @@ class App(tk.Tk):
         w.insert("1.0", text)
         w.configure(state=tk.DISABLED)
 
-    def on_basic_le_fixed(self):
-        """稳定性分析页 LE 定点计算入口 (结果写回该页 basic_lefix_result)"""
-        self._run_le_fixed(self.basic_lefix_param_var, self.basic_lefix_vals_var,
-                           self.basic_lefix_result, self.basic_lefix_btn)
 
     def _run_le_fixed(self, pvar, vvar, result_w, btn_w):
         """对给定的一组参数值 (c1, c2, ...) 逐点计算 Lyapunov 谱
@@ -3832,333 +1160,7 @@ class App(tk.Tk):
 
         threading.Thread(target=work, daemon=True).start()
 
-    # ------------------------------------------------------------------
-    # 稳定性分析页 (v3.4.2 新增, 位于「绘图设置」之后)
-    # 汇集"纯分析"功能; 与「基础性分析」页的 LE/K-Y 控件相互独立、各用各的变量。
-    # ------------------------------------------------------------------
-    def _build_basic_tab(self, nb):
-        """稳定性分析页 (v3.4.2 新增)
 
-        布局(可拖拽分栏 + 上下严格对齐):
-          整页 = 纵向 PanedWindow (上下可拖)
-            上行 = 两列网格 (列宽 uniform 强制等分)
-                   左: 分析结果(镜像) + 平衡点处线性化三按钮
-                   右: Lyapunov 输入 + Kaplan-Yorke 按钮
-            下行 = 同一套两列网格
-                   左: 线性化共用结果框
-                   右: 上 = LE 定点谱结果框(grid row0 weight=1, 吃满富余)
-                       下 = Kaplan-Yorke 结果框(row1 无 weight, 贴底)
-          上下竖向分界由同一套 uniform 列宽决定 -> 永远对齐。
-
-        设计要点:
-          * 四个计算类功能共用左下的**常驻结果区**, 不再弹 Toplevel;
-            「计算」菜单里的同名项保持原样(仍弹窗), 两条路互不影响。
-          * 本页的 LE 控件使用独立变量名 (basic_lefix_*), 与「基础性分析」
-            页的 lefix_* 互不干扰、各自可独立计算(满足"原位保留")。
-          * 所有结果框 width/height 设成 1 只把需求尺寸压到最小, 实际
-            显示靠 grid/expand 撑满, 窗口不必为了页签变得很大。
-        """
-        f = ttk.Frame(nb, padding=8)
-        nb.add(f, text="稳定性分析")
-        self.basic_tab = f
-
-        # ===== 整页纵向可拖拽分栏 =====
-        vsplit = ttk.PanedWindow(f, orient=tk.VERTICAL)
-        vsplit.pack(fill=tk.BOTH, expand=True)
-        top = ttk.Frame(vsplit)
-        bottom = ttk.Frame(vsplit)
-        vsplit.add(top, weight=0)          # 初始只占自身需求高度
-        vsplit.add(bottom, weight=1)       # 输出区吃掉全部富余高度
-        self.basic_vsplit = vsplit
-        for _host in (top, bottom):
-            _host.columnconfigure(0, weight=1, uniform="basiccol")
-            _host.columnconfigure(1, weight=1, uniform="basiccol")
-            _host.rowconfigure(0, weight=1)
-
-        leftcol = ttk.Frame(top, padding=(0, 0, 6, 0))
-        leftcol.grid(row=0, column=0, sticky="nsew")
-        rightcol = ttk.Frame(top, padding=(6, 0, 0, 0))
-        rightcol.grid(row=0, column=1, sticky="nsew")
-
-        from tkinter.scrolledtext import ScrolledText
-
-        # ---------- 分析结果 (镜像「系统定义」页) ----------
-        ef = ttk.LabelFrame(leftcol, text="分析结果 (与「系统定义」页同步, F9 后自动计算)")
-        ef.pack(fill=tk.X)
-        self.eq_info_mirror = tk.Text(ef, height=4, width=46,
-                                      font=("Consolas", 10),
-                                      relief=tk.FLAT, bg="#f6f6f6",
-                                      fg="#8a1f1f")
-        self.eq_info_mirror.pack(anchor=tk.W)
-        self.eq_info_mirror.configure(state=tk.DISABLED)
-
-        # ---------- 平衡点处线性化 ----------
-        lf = ttk.LabelFrame(
-            leftcol,
-            text="平衡点处线性化 (符号雅可比; 特征多项式与特征值在各平衡点处求值)")
-        lf.pack(fill=tk.X, pady=(8, 0))
-
-        btns = ttk.Frame(lf)
-        btns.pack(fill=tk.X)
-        self.jac_btn = tk.Button(btns, text="雅可比矩阵", relief=tk.FLAT,
-                                padx=8, cursor="hand2",
-                                command=self.on_basic_jacobian)
-        self.jac_btn.pack(side=tk.LEFT)
-        self.cp_btn = tk.Button(btns, text="特征多项式", relief=tk.FLAT,
-                               padx=8, cursor="hand2",
-                               command=self.on_basic_charpoly)
-        self.cp_btn.pack(side=tk.LEFT, padx=(6, 0))
-        self.ev_btn = tk.Button(btns, text="特征值", relief=tk.FLAT,
-                                padx=8, cursor="hand2",
-                                command=self.on_basic_eigen)
-        self.ev_btn.pack(side=tk.LEFT, padx=(6, 0))
-        self.bcopy_btn = tk.Button(btns, text="复制结果", relief=tk.FLAT,
-                                   padx=8, cursor="hand2",
-                                   command=self._basic_copy)
-        self.bcopy_btn.pack(side=tk.RIGHT)
-
-        # ---------- Lyapunov 指数计算 (本页独立控件, 不复用分析页) ----------
-        lfx = ttk.LabelFrame(rightcol, text="Lyapunov 指数计算")
-        lfx.pack(fill=tk.X)
-        self._grid_row(lfx, 0, "指定参数:", "basic_lefix_param", [], "",
-                       width=10,
-                       second_label="参数的数值:", second_key="basic_lefix_vals",
-                       second_default="1,2,3,4", second_width=16)
-        act = ttk.Frame(lfx)
-        act.grid(row=1, column=0, columnspan=4, sticky=tk.W, pady=(4, 0))
-        self.basic_lefix_btn = tk.Button(act, text="计算 LE 指数",
-                                   bg="#2e7d32", fg="white",
-                                   activebackground="#1b5e20",
-                                   activeforeground="white",
-                                   relief=tk.FLAT, padx=10, cursor="hand2",
-                                   command=self.on_basic_le_fixed)
-        self.basic_lefix_btn.pack(side=tk.LEFT)
-        ttk.Label(act, text=" 瞬态/采样时长/步长 沿用「基础性分析」页谱设置",
-                  foreground="#666").pack(side=tk.LEFT)
-
-        # ---------- Kaplan-Yorke 维数 ----------
-        kf = ttk.LabelFrame(rightcol, text="Kaplan-Yorke 维数")
-        kf.pack(fill=tk.X, pady=(8, 0))
-        kact = ttk.Frame(kf)
-        kact.pack(fill=tk.X)
-        self.ky_btn = tk.Button(kact, text="计算 D_KY", bg="#1565c0",
-                                fg="white", activebackground="#0d47a1",
-                                activeforeground="white",
-                                relief=tk.FLAT, padx=10, cursor="hand2",
-                                command=self.on_basic_ky)
-        self.ky_btn.pack(side=tk.LEFT)
-        ttk.Label(kact, text=" 用当前参数与初值的单点谱",
-                  foreground="#666").pack(side=tk.LEFT)
-
-        # ===== 下半: 输出区 (与上半共用同一套两列网格, 竖向分界严格对齐) =====
-        out_lf = ttk.LabelFrame(
-            bottom, text="结果 (雅可比矩阵 / 特征多项式 / 特征值)")
-        out_lf.grid(row=0, column=0, sticky="nsew", padx=(0, 6))
-        self.basic_result = ScrolledText(out_lf, font=("Consolas", 10),
-                                          relief=tk.GROOVE,
-                                          bg="#f8f8f8", fg="#1a1a1a",
-                                          width=1, height=1, wrap=tk.NONE)
-        self.basic_result.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
-        self.basic_result.configure(state=tk.DISABLED)
-        self._basic_result_text = ""
-
-        out_r = ttk.Frame(bottom)
-        out_r.grid(row=0, column=1, sticky="nsew", padx=(6, 0))
-        self.basic_out_r = out_r
-
-        ky_pane = ttk.LabelFrame(out_r, text="结果 · Kaplan-Yorke 维数")
-        ky_pane.pack(side=tk.BOTTOM, fill=tk.X)
-        self.ky_result = ScrolledText(ky_pane, font=("Consolas", 10),
-                                      relief=tk.GROOVE, bg="#f4f8ff",
-                                      fg="#0d3c78", width=1, height=3,
-                                      wrap=tk.NONE)
-        self.ky_result.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
-        self.ky_result.configure(state=tk.DISABLED)
-
-        le_pane = ttk.LabelFrame(out_r, text="结果 · Lyapunov 指数谱 (定点)")
-        le_pane.pack(side=tk.TOP, fill=tk.BOTH, expand=True, pady=(0, 6))
-        self.basic_lefix_result = ScrolledText(le_pane, font=("Consolas", 10),
-                                         relief=tk.GROOVE,
-                                         bg="#fdf6f6", fg="#8a1f1f",
-                                         width=1, height=1, wrap=tk.NONE)
-        self.basic_lefix_result.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
-        self.basic_lefix_result.configure(state=tk.DISABLED)
-
-    # ------------------------------------------------------------------
-    # 周期性分析页 (v3.5.0 新增, 位于「稳定性分析」之后)
-    # ------------------------------------------------------------------
-    def _build_bifurcation_tab(self, nb):
-        """周期性分析页
-
-        回答用户最关心的两个问题:
-          1. 扫描参数在哪些区间上是 稳定不动点 / 周期1 / 周期2 / ... / 混沌?
-          2. 参数约等于多少时发生分岔?
-
-        布局(与「稳定性分析」页同一套路: 纵向 PanedWindow + 两列网格)
-          上行 = 左「扫描与截面」(控件取名/顺序对齐「基础性分析」页的
-                 分岔图组 + 庞加莱组) / 右「判定参数」+「精确定位·引擎②」
-                 **并排**两列 + 操作按钮
-          下行 = 结果框(周期区间表 + 分岔点)
-
-        算法见 dynanasys/bifscan.py (引擎①, 几何法):
-          庞加莱截面交点 -> 单连接聚类 -> 簇数即周期数。
-        精确定位见 dynanasys/bifpoint.py (引擎②):
-          不动点→周期轨 走平衡点特征值延拓 (Hopf);
-          周期 n→周期 m 走 Newton 打靶 + Floquet 乘子 + 沿参数延拓。
-        """
-        f = ttk.Frame(nb, padding=8)
-        nb.add(f, text="周期性分析")
-        self.bifurcation_tab = f
-
-        ttk.Label(
-            f,
-            text="扫描一个参数, 给出「哪些区间是稳定不动点 / 周期1 / 周期2 / … / 混沌」"
-                 "并标出分岔点位置。算法: 庞加莱截面交点聚类 —— 周期 n 轨"
-                 "恰好与截面交于 n 个不同的点。",
-            foreground="#555", justify=tk.LEFT,
-            wraplength=520).pack(anchor=tk.W, pady=(0, 6))
-
-        vsplit = ttk.PanedWindow(f, orient=tk.VERTICAL)
-        vsplit.pack(fill=tk.BOTH, expand=True)
-        top = ttk.Frame(vsplit)
-        bottom = ttk.Frame(vsplit)
-        vsplit.add(top, weight=0)
-        vsplit.add(bottom, weight=1)
-        top.columnconfigure(0, weight=1, uniform="bifcol")
-        top.columnconfigure(1, weight=1, uniform="bifcol")
-        bottom.columnconfigure(0, weight=1)
-        # row0 weight=1: 结果 LabelFrame 吃满下行**全部**富余高度,
-        # 否则它只按自身需求高度(标题+1 行文本)显示, 下面留一片空白
-        # (与「稳定性分析」页修过的同一个坑: 只给 column 权重,
-        #  没给 row 权重 -> sticky="nsew" 也无从伸展)。
-        bottom.rowconfigure(0, weight=1)
-        top.rowconfigure(0, weight=1)
-
-        leftcol = ttk.Frame(top, padding=(0, 0, 6, 0))
-        leftcol.grid(row=0, column=0, sticky="nsew")
-        rightcol = ttk.Frame(top, padding=(6, 0, 0, 0))
-        rightcol.grid(row=0, column=1, sticky="nsew")
-
-        # ---------- 扫描与截面 (控件顺序对齐「基础性分析」页) ----------
-        sf = ttk.LabelFrame(leftcol, text="扫描与截面")
-        sf.pack(fill=tk.X)
-        self._grid_row(sf, 0, "扫描参数:", "bif_param", [], "", width=10)
-        self._grid_row(sf, 1, "范围:", "bif_start", None, "0", width=8,
-                       second_label="到", second_key="bif_end",
-                       second_default="6")
-        self._grid_row(sf, 2, "步数:", "bif_steps", None, "50", width=8)
-        self._grid_row(sf, 3, "截面变量:", "bif_plane",
-                       ["z", "y", "x", "0", "1", "2"], "z", width=8,
-                       second_label="截面值:", second_key="bif_val",
-                       second_default="0.0")
-        self._grid_row(sf, 4, "穿越方向:", "bif_dir",
-                       ["up", "down", "both"], "up", width=8)
-        self._grid_row(sf, 5, "记录变量:", "bif_rec",
-                       ["x", "y", "z", "0", "1", "2"], "x", width=8)
-        self._grid_row(sf, 6, "瞬态/采样时长:", "bif_trans", None, "500",
-                       width=8, second_label="", second_key="bif_win",
-                       second_default="1500")
-        self._grid_row(sf, 7, "步长 dt:", "bif_dt", None, "0.005", width=8)
-        ttk.Label(sf, foreground="#666",
-                  text="步数=区间被分成的段数(实际点数=步数+1); "
-                       "瞬态要足够长, 否则未收敛的振荡会被误判为周期轨").grid(
-            row=8, column=0, columnspan=4, sticky=tk.W, pady=(2, 0))
-
-        # ---------- 右栏上排: 「判定参数」与「精确定位」**并排**两列 ----------
-        # 两者竖着堆时右栏比左栏高出约 120px —— 那部分高度是纯浪费,
-        # 而结果框的高度 = 整页高度 − 上行控件区高度, 于是结果框白白矮 120px。
-        # 并排后上行从 ~400px 降到 ~280px, 富余全部回到结果框。
-        r2 = ttk.Frame(rightcol)
-        r2.pack(fill=tk.X)
-        r2.columnconfigure(0, weight=1, uniform="bifr")
-        r2.columnconfigure(1, weight=1, uniform="bifr")
-
-        # ---------- 判定参数 ----------
-        jf = ttk.LabelFrame(r2, text="判定参数")
-        jf.grid(row=0, column=0, sticky="nsew", padx=(0, 4))
-        self._grid_row(jf, 0, "聚类容差(相对):", "bif_tol", None, "1e-3",
-                       width=10)
-        self._grid_row(jf, 1, "混沌阈值(簇数≥):", "bif_pmax", None, "40",
-                       width=10)
-        self._grid_row(jf, 2, "丢弃前段比例:", "bif_discard", None, "0.4",
-                       width=10)
-        self._grid_row(jf, 3, "窄段精修轮数:", "bif_passes", None, "2",
-                       width=10)
-        ttk.Label(jf, foreground="#666", wraplength=280, justify=tk.LEFT,
-                  text="容差 = 该值 × 参考尺度; 精修 = 单点段用成倍\n"
-                       "时长重算(填 0 关闭)").grid(
-            row=4, column=0, columnspan=4, sticky=tk.W, pady=(2, 0))
-
-        # ---------- 精确定位 (引擎②) ----------
-        ef2 = ttk.LabelFrame(r2, text="精确定位 · 引擎②")
-        ef2.grid(row=0, column=1, sticky="nsew", padx=(4, 0))
-        self.bif_only_sharp = tk.BooleanVar(value=True)
-        ttk.Checkbutton(ef2, text="只处理可信段 (★)",
-                        variable=self.bif_only_sharp).pack(anchor=tk.W)
-        # 扫描时顺带把每个区间的稳定性指标算出来, 直接排在区间表里
-        # 周期轨 → 非平凡 Floquet 乘子之模 |μ|; 稳定不动点 → 平衡点 max Re λ
-        self.bif_mu = tk.BooleanVar(value=False)
-        ttk.Checkbutton(ef2, text="区间表附算稳定性指标 |μ| / Re λ",
-                        variable=self.bif_mu).pack(anchor=tk.W)
-        # 分岔图标注 (v1.15.0): 把引擎② 精确定位的分岔点画到分岔图上。
-        # 默认**不勾选** —— 未勾选时行为与旧版完全一致(零风险)。
-        # 数据源是 Newton 打靶 + Floquet 乘子, 不是网格扫描的交点聚类,
-        # 所以标注位置是精确值, 可直接写进论文。
-        self.bif_mark = tk.BooleanVar(value=False)
-        ttk.Checkbutton(ef2, text="分岔图标注分岔点 (引擎②结果)",
-                        variable=self.bif_mark).pack(anchor=tk.W)
-        self.bif_mark_pd_only = tk.BooleanVar(value=False)
-        self.bif_mark_pd_cb = ttk.Checkbutton(
-            ef2, text="    └ 只标倍周期", variable=self.bif_mark_pd_only)
-        self.bif_mark_pd_cb.pack(anchor=tk.W)
-        self.bif_refine_btn = tk.Button(
-            ef2, text="精确定位分岔点", bg="#1565c0", fg="white",
-            activebackground="#0d47a1", activeforeground="white",
-            relief=tk.FLAT, padx=10, cursor="hand2", state=tk.DISABLED,
-            command=self.on_bif_refine)
-        self.bif_refine_btn.pack(anchor=tk.W, pady=(4, 0))
-        ttk.Label(ef2, foreground="#666", wraplength=280, justify=tk.LEFT,
-                  text="先扫描再点它: Newton 打靶 + Floquet 乘子 →\n"
-                       "精确值与分岔类型").pack(anchor=tk.W, pady=(2, 0))
-
-        # ---------- 操作按钮 ----------
-        act = ttk.Frame(rightcol)
-        act.pack(fill=tk.X, pady=(8, 0))
-        self.bif_btn = tk.Button(act, text="开始扫描", bg="#2e7d32",
-                                 fg="white", activebackground="#1b5e20",
-                                 activeforeground="white", relief=tk.FLAT,
-                                 padx=12, cursor="hand2",
-                                 command=self.on_bif_scan)
-        self.bif_btn.pack(side=tk.LEFT)
-        self.bif_stop_btn = tk.Button(act, text="停止", relief=tk.FLAT,
-                                      padx=10, cursor="hand2",
-                                      state=tk.DISABLED,
-                                      command=self.on_bif_stop)
-        self.bif_stop_btn.pack(side=tk.LEFT, padx=(6, 0))
-        ttk.Button(act, text="从「基础性分析」导入",
-                   command=self.on_bif_import).pack(side=tk.LEFT, padx=(12, 0))
-        ttk.Button(act, text="复制结果",
-                   command=self.on_bif_copy).pack(side=tk.RIGHT)
-        ttk.Label(rightcol, foreground="#666",
-                  text="初值取「系统定义」页「初值」框的第一行").pack(
-            anchor=tk.W, pady=(4, 0))
-
-        # ---------- 结果 ----------
-        rf = ttk.LabelFrame(bottom, text="结果 · 周期区间表与分岔点")
-        rf.grid(row=0, column=0, sticky="nsew")
-        from tkinter.scrolledtext import ScrolledText
-        self.bif_result = ScrolledText(rf, font=("Consolas", 10),
-                                       relief=tk.GROOVE, bg="#f8f8f8",
-                                       fg="#1a1a1a", width=1, height=1,
-                                       wrap=tk.NONE)
-        self.bif_result.pack(fill=tk.BOTH, expand=True, padx=4, pady=4)
-        self.bif_result.configure(state=tk.DISABLED)
-        self._bif_result_text = ""
-        self._bif_scan = None         # 最近一次引擎①的扫描结果(供引擎②用)
-        self._bif_scan_text = ""      # 引擎①报告文本(引擎②结果追加在后面)
-        self._bif_refine_items = None  # v1.15.0 引擎② 结果(供分岔图标注)
-
-        self._build_ocont_frame(f)
 
     # ------------------------------------------------------------------
     # 平衡点分支延拓 (引擎③ · dynanasys/cont.py)
@@ -4355,7 +1357,7 @@ class App(tk.Tk):
     # ------------------------------------------------------------------
     def _set_ky_result(self, text):
         """写入「稳定性分析」页的 Kaplan-Yorke 结果框"""
-        w = getattr(self, "ky_result", None)
+        w = getattr(self.basic, "ky_result", None)
         if w is None:
             return
         w.configure(state=tk.NORMAL)
@@ -4375,23 +1377,7 @@ class App(tk.Tk):
                 return True
         return False
 
-    def _set_basic_result(self, text):
-        """把文本写入稳定性分析页的共用结果区(并留副本供「复制结果」)"""
-        self._basic_result_text = text
-        self.basic_result.configure(state=tk.NORMAL)
-        self.basic_result.delete("1.0", tk.END)
-        self.basic_result.insert("1.0", text)
-        self.basic_result.configure(state=tk.DISABLED)
 
-    def _basic_copy(self):
-        """复制稳定性分析页当前结果区内容到剪贴板"""
-        txt = getattr(self, "_basic_result_text", "")
-        if not txt.strip():
-            messagebox.showinfo("复制", "结果区为空, 请先点上面的按钮计算")
-            return
-        self.clipboard_clear()
-        self.clipboard_append(txt)
-        self._log("[稳定性分析] 结果已复制到剪贴板")
 
     @staticmethod
     def _jacobian_text(system):
@@ -4412,310 +1398,26 @@ class App(tk.Tk):
                 f"{p}={system.params[p]:g}" for p in system.param_names))
         return "\n".join(lines)
 
-    def on_basic_jacobian(self):
-        """稳定性分析页: 雅可比矩阵 (结果写入页内结果区, 不弹窗)"""
-        if not self._require_idle():
-            return
-        try:
-            system = self._get_parsed_system()
-            self._set_basic_result(self._jacobian_text(system))
-            self._log("[稳定性分析] 雅可比矩阵: 已生成 (符号形式)")
-        except ValueError as exc:
-            messagebox.showwarning("提示", str(exc))
 
-    def on_basic_charpoly(self):
-        """稳定性分析页: 各平衡点处特征多项式"""
-        if not self._require_idle():
-            return
-        try:
-            system = self._get_parsed_system()
-        except ValueError as exc:
-            messagebox.showwarning("提示", str(exc))
-            return
-        eqs = self._equilibria_or_warn(system)
-        if not eqs:
-            return
-        lines = ["各平衡点处 J 的特征多项式p(λ) = det(λI − J):", ""]
-        for n, e in enumerate(eqs):
-            pt = ", ".join(f"{v:g}" for v in e["point"])
-            lines.append(f"平衡点 P{n+1}({pt})  类型: {e['type']}")
-            try:
-                J = system.jacobian(0.0, np.asarray(e["point"])[None, :])[0]
-                coeffs = np.real_if_close(np.poly(J), tol=1000).real
-                lines.append(f"  p(λ) = {self._fmt_poly(coeffs)}")
-            except Exception as exc:
-                lines.append(f"  计算失败: {exc}")
-            lines.append("")
-        self._set_basic_result("\n".join(lines))
-        self._log(f"[稳定性分析] 特征多项式: {len(eqs)} 个平衡点")
 
-    def on_basic_eigen(self):
-        """稳定性分析页: 各平衡点处特征值"""
-        if not self._require_idle():
-            return
-        try:
-            system = self._get_parsed_system()
-        except ValueError as exc:
-            messagebox.showwarning("提示", str(exc))
-            return
-        eqs = self._equilibria_or_warn(system)
-        if not eqs:
-            return
-        lines = ["各平衡点处 J 的特征根 (特征值):", ""]
-        for n, e in enumerate(eqs):
-            pt = ", ".join(f"{v:g}" for v in e["point"])
-            lines.append(f"平衡点 P{n+1}({pt})  类型: {e['type']}")
-            for z in np.atleast_1d(e["eigs"]):
-                z = complex(z)
-                if abs(z.imag) < 1e-12:
-                    lines.append(f"    λ = {z.real:+.6f}")
-                else:
-                    lines.append(f"    λ = {z.real:+.6f} ± "
-                                 f"{abs(z.imag):.6f}i")
-            lines.append("")
-        self._set_basic_result("\n".join(lines))
-        self._log(f"[稳定性分析] 特征值: {len(eqs)} 个平衡点")
 
-    def on_basic_ky(self):
-        """稳定性分析页: Kaplan-Yorke 维数 (结果写入页内, 不弹窗)"""
-        self.on_menu_ky(inline=True)
 
-    # ==================================================================
-    # 周期性分析页 (引擎①: 扫描 → 周期区间表; 引擎②: 精确定位)
-    # ==================================================================
-    def _set_bif_result(self, text):
-        self._bif_result_text = text
-        self.bif_result.configure(state=tk.NORMAL)
-        self.bif_result.delete("1.0", tk.END)
-        self.bif_result.insert("1.0", text)
-        self.bif_result.configure(state=tk.DISABLED)
 
-    def _bif_running(self, on):
-        """扫描中: 禁用「开始扫描」、启用「停止」"""
-        self.bif_btn.configure(state=(tk.DISABLED if on else tk.NORMAL))
-        self.bif_stop_btn.configure(state=(tk.NORMAL if on else tk.DISABLED))
 
-    def on_bif_import(self):
-        """把「基础性分析」页的分岔图组 + 庞加莱组设置搬过来"""
-        pairs = [
-            ("bif_param_var", "bf_param_var"),
-            ("bif_start_var", "bf_start_var"),
-            ("bif_end_var", "bf_end_var"),
-            ("bif_steps_var", "bf_steps_var"),
-            ("bif_plane_var", "pc_plane_var"),
-            ("bif_val_var", "pc_val_var"),
-            ("bif_dir_var", "pc_dir_var"),
-            ("bif_rec_var", "pc_rec_var"),
-            ("bif_trans_var", "pc_trans_var"),
-            ("bif_win_var", "pc_win_var"),
-            ("bif_dt_var", "pc_dt_var"),
-        ]
-        n = 0
-        for dst, src in pairs:
-            sv = getattr(self, src, None)
-            dv = getattr(self, dst, None)
-            if sv is not None and dv is not None:
-                dv.set(sv.get())
-                n += 1
-        # 扫描用的瞬态/采样时长默认比"出图用"的长得多(要等轨道收敛),
-        # 若导入的是出图默认值(100/300), 自动放大到扫描推荐值。
-        try:
-            if float(self.bif_trans_var.get()) < 200:
-                self.bif_trans_var.set("500")
-            if float(self.bif_win_var.get()) < 800:
-                self.bif_win_var.set("1500")
-        except ValueError:
-            pass
-        self._log(f"[周期性分析] 已从「基础性分析」页导入 {n} 项设置")
 
-    def on_bif_stop(self):
-        if self.token is not None:
-            self.token.cancelled = True
-            self._log("[周期性分析] 正在中止扫描 …")
 
-    def on_bif_copy(self):
-        txt = getattr(self, "_bif_result_text", "")
-        if not txt.strip():
-            messagebox.showinfo("复制", "结果区为空, 请先点「开始扫描」")
-            return
-        self.clipboard_clear()
-        self.clipboard_append(txt)
-        self._log("[周期性分析] 结果已复制到剪贴板")
 
-    def on_bif_refine(self):
-        """引擎②: 对扫描出的每个分岔点做精确定位"""
-        if self.worker is not None and self.worker.is_alive():
-            messagebox.showwarning("提示", "有分析正在进行, 请先停止或等待完成")
-            return
-        scan = getattr(self, "_bif_scan", None)
-        if scan is None:
-            messagebox.showinfo("提示", "请先点「开始扫描」得到周期区间表")
-            return
-        system = self.on_parse()
-        if system is None:
-            return
-        # 阶数守卫（与 on_bif_scan 同一原则: 宁可拒绝, 不给错数）
-        if getattr(system, "is_fractional", False):
-            self._set_bif_result("[不支持] " + bifscan.ORDER_ERR.format(
-                alpha=getattr(system, "alpha", 1.0),
-                orders=", ".join(f"{o:g}" for o in system.orders)))
-            messagebox.showwarning(
-                "阶数不支持",
-                "精确定位依赖 Floquet 乘子 / 不动点特征值，只适用于整数阶系统。\n"
-                f"当前阶数 {bifscan.order_note(system)}。\n"
-                "请在「系统定义」页把阶数设为 1 后再定位。")
-            return
-        try:
-            t_trans = float(self.bif_trans_var.get())
-            t_win = float(self.bif_win_var.get())
-            dt = float(self.bif_dt_var.get())
-        except ValueError:
-            messagebox.showerror("设置错误", "瞬态/采样时长/步长必须为数字")
-            return
-        ic_list = self._get_ic_list()
-        ic = ic_list[0] if ic_list else [0.95, 0.95, 0.0]
-        only_sharp = bool(self.bif_only_sharp.get())
 
-        self.token = CancelToken()
-        self.token.set_progress_cb(lambda frac, msg: self.msgq.put(
-            ("progress", frac, msg)))
-        self.bif_refine_btn.configure(state=tk.DISABLED)
-        self._set_bif_result(self._bif_scan_text +
-                             "\n\n正在精确定位分岔点 …\n"
-                             "(Newton 打靶沿参数延拓, 追踪 |μ| 或 Re λ 的过零点)")
-        self._log(f"[周期性分析] 引擎② 精确定位: {len(scan['bif_points'])} 个候选"
-                  f"{'（仅可信段）' if only_sharp else ''}")
-
-        def work():
-            try:
-                items = bifpoint.analyze_transitions(
-                    scan, system, ic, t_trans=t_trans, t_win=t_win, dt=dt,
-                    only_sharp=only_sharp, token=self.token)
-                text = bifpoint.format_bifurcation_report(items,
-                                                          scan["pname"])
-                self.msgq.put(("bifrefine", text, "ok", items))
-            except RuntimeError as exc:
-                if "中止" in str(exc):
-                    self.msgq.put(("bifrefine", "\n[已中止] 精确定位", "abort", None))
-                else:
-                    self.msgq.put(("bifrefine", f"\n[错误] {exc}", "err", None))
-            except Exception as exc:
-                import traceback
-                tb = traceback.format_exc(limit=3)
-                self.msgq.put(("bifrefine", f"\n[错误] {exc}\n\n{tb}", "err", None))
-
-        threading.Thread(target=work, daemon=True).start()
-
-    def on_bif_scan(self):
-        """扫描参数区间, 输出周期区间表与分岔点"""
-        if self.worker is not None and self.worker.is_alive():
-            messagebox.showwarning("提示", "有分析正在进行, 请先停止或等待完成")
-            return
-        system = self.on_parse()
-        if system is None:
-            return
-        # 阶数守卫: 分数阶系统没有经典单值性矩阵, 直接拒绝而不是给错数
-        if getattr(system, "is_fractional", False):
-            self._set_bif_result("[不支持] " + bifscan.ORDER_ERR.format(
-                alpha=getattr(system, "alpha", 1.0),
-                orders=", ".join(f"{o:g}" for o in system.orders)))
-            messagebox.showwarning(
-                "阶数不支持",
-                "周期性分析（庞加莱映射 + Floquet 乘子）只适用于整数阶系统。\n"
-                f"当前阶数 {bifscan.order_note(system)}。\n\n"
-                "Caputo 分数阶系统有记忆效应、解算子无半群性质，\n"
-                "不存在经典单值性矩阵，强行套用会得到错误的分岔点。\n"
-                "请在「系统定义」页把阶数设为 1 后再扫描；\n"
-                "若要以 α 为分岔参数，请用分数阶引擎的 α 分岔扫描。")
-            return
-        pname = self.bif_param_var.get().strip()
-        if not pname:
-            messagebox.showwarning("提示", "该系统没有参数, 无法做分岔扫描")
-            return
-        if pname not in system.param_names:
-            messagebox.showerror(
-                "参数错误", f"参数 {pname} 不在系统参数 {system.param_names} 中")
-            return
-        try:
-            p0 = float(self.bif_start_var.get())
-            p1 = float(self.bif_end_var.get())
-            steps = int(float(self.bif_steps_var.get()))
-            plane = self.bif_plane_var.get().strip() or "z"
-            pval = float(self.bif_val_var.get())
-            direction = self.bif_dir_var.get().strip() or "up"
-            rec = self.bif_rec_var.get().strip() or "x"
-            t_trans = float(self.bif_trans_var.get())
-            t_win = float(self.bif_win_var.get())
-            dt = float(self.bif_dt_var.get())
-            tol_rel = float(self.bif_tol_var.get())
-            pmax = int(float(self.bif_pmax_var.get()))
-            discard = float(self.bif_discard_var.get())
-            passes = int(float(self.bif_passes_var.get()))
-            want_mu = bool(self.bif_mu.get())
-        except ValueError as exc:
-            messagebox.showerror("设置错误", f"输入无法解析为数字: {exc}")
-            return
-        if steps < 1:
-            messagebox.showerror("设置错误", "步数必须 ≥ 1")
-            return
-        if dt <= 0 or t_trans < 0 or t_win <= 0:
-            messagebox.showerror("设置错误", "步长与时长必须为正数")
-            return
-        if not (0.0 <= discard < 0.9):
-            messagebox.showerror("设置错误", "丢弃前段比例应在 [0, 0.9) 内")
-            return
-
-        ic_list = self._get_ic_list()
-        ic = ic_list[0] if ic_list else [0.95, 0.95, 0.0]
-
-        self.token = CancelToken()
-        self.token.set_progress_cb(lambda frac, msg: self.msgq.put(
-            ("progress", frac, msg)))
-        self._bif_running(True)
-        self._set_bif_result(
-            f"正在扫描 {pname} ∈ [{p0:g}, {p1:g}]（{steps + 1} 个点）…\n"
-            f"截面 {plane} = {pval:g}, 方向 {direction}, "
-            f"瞬态 {t_trans:g} / 采样 {t_win:g}, dt = {dt:g}")
-        self._log(f"[周期性分析] 扫描 {pname} ∈ [{p0:g}, {p1:g}]  步数 {steps}, "
-                  f"截面 {plane}={pval:g}({direction}), 记录 {rec}, "
-                  f"T_trans={t_trans:g}, T_win={t_win:g}, dt={dt:g}")
-
-        def work():
-            try:
-                scan = bifscan.scan_periods(
-                    system, pname, p0, p1, steps,
-                    plane_var=plane, plane_val=pval, direction=direction,
-                    record_var=rec, ic=ic,
-                    base=(t_trans, t_win, dt),
-                    refine_passes=passes,
-                    tol_rel=tol_rel, pmax_cut=pmax, discard=discard,
-                    with_floquet=want_mu, token=self.token)
-                text = bifscan.format_scan_report(scan)
-                # 留给引擎②: 扫描结果对象 + 报告文本(精修结果追加在后面)
-                self._bif_scan = scan
-                self._bif_scan_text = text
-                self.msgq.put(("bifscan", text, "ok"))
-            except RuntimeError as exc:
-                if "中止" in str(exc):
-                    self.msgq.put(("bifscan", "[已中止] 分岔扫描", "abort"))
-                else:
-                    self.msgq.put(("bifscan", f"[错误] {exc}", "err"))
-            except Exception as exc:
-                import traceback
-                tb = traceback.format_exc(limit=3)
-                self.msgq.put(("bifscan", f"[错误] {exc}\n\n{tb}", "err"))
-
-        threading.Thread(target=work, daemon=True).start()
 
     # ==================================================================
     # 读取界面输入
     # ==================================================================
     def _get_equations(self):
-        txt = self.eq_text.get("1.0", tk.END)
+        txt = self.sys.eq_text.get("1.0", tk.END)
         return [ln.strip() for ln in txt.splitlines() if ln.strip()]
 
     def _get_varnames(self, n_eq):
-        raw = self.var_var.get().strip()
+        raw = self.sys.var_var.get().strip()
         names = [s.strip() for s in raw.replace(";", ",").split(",") if s.strip()]
         if not names:
             names = ["x", "y", "z", "w"][:n_eq]
@@ -4738,7 +1440,7 @@ class App(tk.Tk):
         return out
 
     def _get_ic_list(self):
-        txt = self.ic_text.get("1.0", tk.END)
+        txt = self.sys.ic_text.get("1.0", tk.END)
         out = []
         for ln in txt.splitlines():
             ln = ln.strip()
@@ -4753,38 +1455,11 @@ class App(tk.Tk):
             out = [[1.0] * len(self.var_list)]
         return out
 
-    def on_sys_kind(self):
-        """系统类型切换: 分数阶才启用 α 输入框; 随机系统展开随机设置"""
-        kind = self.sys_kind.get()
-        if kind == "frac":
-            self.alpha_entry.config(state="normal")
-            self.alpha_entry.configure(foreground="#000")
-            self.alpha_hint.config(
-                text="(分数阶: 0<α<1, Caputo 导数 + PECE 积分。"
-                     "也可直接在方程左端写 D^0.9 x = ...)")
-        else:
-            # 整数阶/随机系统都把 α 固定为 1 并置灰, 避免误填
-            self.alpha_var.set("1")
-            self.alpha_entry.config(state="disabled")
-            if kind == "int":
-                self.alpha_hint.config(
-                    text="(整数阶。当前系统类型为整数阶, α 固定为 1。"
-                         "要分数阶请选上面的「分数阶」)")
-            else:
-                self.alpha_hint.config(
-                    text="(随机系统: 不确定性来自噪声, 阶数固定为 1。"
-                         "要分数阶随机系统请用方程左端 D^0.9 x = ...")
-        if kind == "sde":
-            self.sde_frame.pack(fill=tk.X, pady=(8, 0),
-                                after=self.alpha_hint.master)
-        else:
-            self.sde_frame.pack_forget()
-
     def _alpha_kw(self):
         """读取「阶数 α」输入框; 仅分数阶生效, α=1(或空)时不覆盖方程左端"""
-        if self.sys_kind.get() != "frac":
+        if self.sys.sys_kind.get() != "frac":
             return {}
-        txt = self.alpha_var.get().strip()
+        txt = self.sys.alpha_var.get().strip()
         if not txt:
             return {}
         try:
@@ -4801,7 +1476,7 @@ class App(tk.Tk):
             raise EquationParseError("方程为空")
         varnames = self._get_varnames(len(eqs))
         params = self._get_params()
-        if self.sys_kind.get() == "sde":
+        if self.sys.sys_kind.get() == "sde":
             from dynanasys.sde import StochasticSystem
             return StochasticSystem(eqs, variables=varnames, params=params)
         return ODESystem(eqs, variables=varnames, params=params,
@@ -4813,40 +1488,14 @@ class App(tk.Tk):
         解析失败或数值非法时返回 None (使用各图默认尺寸)。
         """
         try:
-            w = float(self.fig_w_var.get())
-            h = float(self.fig_h_var.get())
+            w = float(self.sys.fig_w_var.get())
+            h = float(self.sys.fig_h_var.get())
             if w <= 0 or h <= 0:
                 return None
             return (w / 100.0, h / 100.0)
         except Exception:
             return None
 
-    def _collect_bif_marks(self):
-        """收集分岔点标注数据 (v1.15.0)
-
-        数据来源是**引擎②** 的 Newton 打靶 + Floquet 乘子精确定位结果,
-        不是网格扫描的交点聚类 —— 后者在瞬态不足时会把噪声当成分支,
-        标出来的"倍周期"位置是错的。
-
-        未勾选「分岔图标注分岔点」-> 返回 None, 出图行为与旧版完全一致。
-        勾了但还没跑引擎② -> 同样返回 None(不空标注)。
-        """
-        try:
-            if not bool(self.bif_mark.get()):
-                return None
-        except Exception:           # noqa: BLE001  控件还没建
-            return None
-        items = getattr(self, "_bif_refine_items", None)
-        if not items:
-            return None
-        try:
-            from dynanasys.bifmark import collect_marks
-            return collect_marks(items,
-                                 only_doubling=bool(
-                                     self.bif_mark_pd_only.get()))
-        except Exception as exc:    # noqa: BLE001
-            self._log(f"[分岔标注] 收集失败: {exc}")
-            return None
 
     def _collect_config(self):
         def f(var, default):
@@ -4920,14 +1569,14 @@ class App(tk.Tk):
 
         return AnalysisConfig(
             ic_list=self._get_ic_list(),
-            t_end=f(self.t_end_var, 300.0),
-            n_points=i(self.npts_var, 14000),
-            plot_t0=opt_f(self.plot_t0_var),
-            plot_t1=opt_f(self.plot_t1_var),
-            ts_ypad=f(self.ts_ypad_var, 0.0),
-            do_time=self.do_time.get(),
-            do_phase2d=self.do_phase2d.get(),
-            do_phase3d=self.do_phase3d.get(),
+            t_end=f(self.sys.t_end_var, 300.0),
+            n_points=i(self.sys.npts_var, 14000),
+            plot_t0=opt_f(self.sys.plot_t0_var),
+            plot_t1=opt_f(self.sys.plot_t1_var),
+            ts_ypad=f(self.sys.ts_ypad_var, 0.0),
+            do_time=self.analysis.do_time.get(),
+            do_phase2d=self.analysis.do_phase2d.get(),
+            do_phase3d=self.analysis.do_phase3d.get(),
             phase3d_triples=parse_triple_spec(
                 getattr(self, "var_list", []) or [],
                 getattr(self, "phase3d_spec_var", tk.StringVar()).get()),
@@ -4935,9 +1584,9 @@ class App(tk.Tk):
                 None if getattr(self, "share_limits_var", tk.StringVar()).get()
                 == "各自自适应" else
                 getattr(self, "share_limits_var", tk.StringVar()).get()),
-            do_poincare=self.do_poincare.get(),
-            do_bifurcation=self.do_bifurcation.get(),
-            do_lyapunov=self.do_lyapunov.get(),
+            do_poincare=self.analysis.do_poincare.get(),
+            do_bifurcation=self.analysis.do_bifurcation.get(),
+            do_lyapunov=self.analysis.do_lyapunov.get(),
             pc_t_trans=f(self.pc_trans_var, 100.0),
             pc_t_win=f(self.pc_win_var, 300.0),
             pc_dt=f(self.pc_dt_var, 0.005),
@@ -4960,7 +1609,7 @@ class App(tk.Tk):
             bf_ylim=opt_range(self.bf_yrange_var, "分岔图记录量显示范围"),
             # v1.15.0 分岔点标注: 引擎② 精确定位结果, 勾选后才传。
             # 未勾选 -> None -> plot_bifurcation 不画任何标注(与旧版一致)。
-            bf_marks=self._collect_bif_marks(),
+            bf_marks=self.bif.collect_marks(),
             le_param=self.le_param_var.get(),
             le_start=f(self.le_start_var, 0.5),
             le_end=f(self.le_end_var, 4.0),
@@ -4968,12 +1617,8 @@ class App(tk.Tk):
             le_t_trans=f(self.le_trans_var, 50.0),
             le_t_win=f(self.le_win_var, 300.0),
             le_dt=f(self.le_dt_var, 0.005),
-            sd_method=self.sd_method_var.get() or "em",
-            sd_n_mc=i(self.sd_nmc_var, 20),
-            sd_seed=i(self.sd_seed_var, 20260101),
-            sd_dt=f(self.sd_dt_var, 0.005),
             # --- v1.1 扩展分析 ---
-            do_power=self.do_power.get(),
+            do_power=self.ext.do_power.get(),
             pw_var=(self.pw_var_var.get().strip() or None),
             # 谱线样式: 9 个控件按项拼成逗号分隔串(逐变量)
             pw_color=_pw_style_csv("color"),
@@ -4981,7 +1626,7 @@ class App(tk.Tk):
             pw_lw=_pw_style_csv("lw"),
             pw_xlim=opt_range(self.pw_xrange_var, "功率谱频率范围"),
             pw_ylim=opt_range(self.pw_yrange_var, "功率谱幅值范围"),
-            do_basin=self.do_basin.get(),
+            do_basin=self.ext.do_basin.get(),
             basin_plane=(self.basin_plane_var.get().strip() or None),
             basin_nx=i(self.basin_nx_var, 150),
             basin_ny=i(self.basin_ny_var, 150),
@@ -4990,7 +1635,7 @@ class App(tk.Tk):
             basin_t_trans=f(self.basin_ttrans_var, 20.0),
             basin_t_end=f(self.basin_tend_var, 60.0),
             basin_dt=f(self.basin_dt_var, 0.005),
-            do_scan2d=self.do_scan2d.get(),
+            do_scan2d=self.ext.do_scan2d.get(),
             scan_p1=(self.scan_p1_var.get().strip() or None),
             scan_p2=(self.scan_p2_var.get().strip() or None),
             scan_v1=opt_pair(self.scan_v1_var, "范围1"),
@@ -5005,13 +1650,17 @@ class App(tk.Tk):
             scan_plane_var=(self.scan_plane_var.get().strip() or None),
             scan_plane_val=f(self.scan_plane_val_var, 0.0),
             scan_direction=self.scan_dir_var.get(),
-            do_boxdim=self.do_boxdim.get(),
+            do_boxdim=self.ext.do_boxdim.get(),
             boxdim_vars=(self.boxdim_vars_var.get().strip() or None),
             boxdim_n_sizes=i(self.boxdim_nsizes_var, 14),
             boxdim_sat_frac=f(self.boxdim_sat_var, 0.35),
-            outdir=self.outdir_var.get().strip() or DEFAULT_OUTDIR,
-            save=self.save_var.get(),
-            dpi=i(self.dpi_var, 300),
+            sd_method=self.sys.sd_method_var.get() or "em",
+            sd_n_mc=i(self.sys.sd_nmc_var, 20),
+            sd_seed=i(self.sys.sd_seed_var, 20260101),
+            sd_dt=f(self.sys.sd_dt_var, 0.005),
+            outdir=self.analysis.outdir_var.get().strip() or self.analysis.DEFAULT_OUTDIR,
+            save=self.analysis.save_var.get(),
+            dpi=i(self.sys.dpi_var, 300),
             fig_size=self._fig_size_inch(),
             style=self._collect_style(),
         )
@@ -5056,7 +1705,7 @@ class App(tk.Tk):
     def _worker(self, cfg):
         try:
             # 随机系统走 SDE 专用编排; 整数阶/分数阶共用 run_all
-            if self.sys_kind.get() == "sde":
+            if self.sys.sys_kind.get() == "sde":
                 # run_all_stochastic 不返回原始数据, 故补齐空 data 以便导出菜单
                 figs, report, saved = run_all_stochastic(
                     self.system, cfg, token=self.token,
@@ -5119,24 +1768,24 @@ class App(tk.Tk):
                 elif kind == "lefix":
                     result_w, btn_w = getattr(
                         self, "_lefix_target",
-                        (self.basic_lefix_result, self.basic_lefix_btn))
+                        (self.basic.basic_lefix_result, self.basic.basic_lefix_btn))
                     self._lefix_result_to(msg[1], result_w)
                     btn_w.configure(state=tk.NORMAL)
                 elif kind == "bifscan":
-                    self._set_bif_result(msg[1])
-                    self._bif_running(False)
+                    self.bif.set_result(msg[1])
+                    self.bif.running(False)
                     self.prog["value"] = 100 if msg[2] == "ok" else 0
                     self.prog_lbl.configure(
                         text="完成" if msg[2] == "ok" else "已中止")
-                    self.bif_refine_btn.configure(
+                    self.bif.bif_refine_btn.configure(
                         state=(tk.NORMAL if msg[2] == "ok" else tk.DISABLED))
                     head = msg[1].splitlines()[0] if msg[1] else ""
                     self._log("[周期性分析] " + head)
                 elif kind == "bifrefine":
                     # v1.15.0: 第 4 个元素是引擎② 的 items, 存下来给分岔图标注用
-                    self._bif_refine_items = msg[3] if len(msg) > 3 else None
-                    self.bif_refine_btn.configure(state=tk.NORMAL)
-                    self._set_bif_result(self._bif_scan_text + msg[1])
+                    self.bif._bif_refine_items = msg[3] if len(msg) > 3 else None
+                    self.bif.bif_refine_btn.configure(state=tk.NORMAL)
+                    self.bif.set_result(self.bif._bif_scan_text + msg[1])
                     self.prog["value"] = 100 if msg[2] == "ok" else 0
                     self.prog_lbl.configure(
                         text="完成" if msg[2] == "ok" else "已中止")
@@ -5167,33 +1816,33 @@ class App(tk.Tk):
                         self._show_text_dialog("Kaplan-Yorke 维数", msg[1])
                 elif kind == "complexity" or kind == "complexscan":
                     _, figs, txt = msg
-                    self._set_complexity_result(txt)
+                    self.cx.set_result(txt)
                     self._append_cx_figs(figs)
                     self.prog["value"] = 100
                     self.prog_lbl.configure(text="完成")
                     self._set_running(False)
                     if getattr(self, "cx_run_btn", None) is not None:
-                        self.cx_run_btn.configure(state=tk.NORMAL)
+                        self.cx.cx_run_btn.configure(state=tk.NORMAL)
                     if getattr(self, "cx_stop_btn", None) is not None:
-                        self.cx_stop_btn.configure(state=tk.DISABLED)
+                        self.cx.cx_stop_btn.configure(state=tk.DISABLED)
                     self._log(("[复杂性分析] " if kind == "complexity"
                                else "[复杂性分析·扫描] ")
                               + (txt.splitlines()[0] if txt else ""))
                 elif kind == "codim":
                     _, figs, txt = msg
-                    self._set_codim_result(txt)
+                    self.codim.set_result(txt)
                     if figs:
                         self._append_cx_figs(figs)
                     self._set_running(False)
                     for b in ("codim_run_btn", "codim_run2_btn",
-                              "cont_run_btn", "a2_run_btn"):
+                              "cont_run_btn"):
                         btn = getattr(self, b, None)
                         if btn is not None:
                             btn.configure(state=tk.NORMAL)
                     self._log("[余维分岔] " + (txt.splitlines()[0] if txt else ""))
                 elif kind == "pybtnstate":
-                    self._py_btn_probing = False
-                    self._py_apply_btn_state(msg[1])
+                    self.pyc._py_btn_probing = False
+                    self.pyc._py_apply_btn_state(msg[1])
                 elif kind == "pyconsole":
                     res = msg[1]
                     out = []
@@ -5212,27 +1861,27 @@ class App(tk.Tk):
                         self._append_cx_figs(figs)
                     if not out:
                         out.append("（无输出）")
-                    self._py_write("\n".join(out) + "\n")
+                    self.pyc._py_write("\n".join(out) + "\n")
                     self._set_running(False)
-                    self.py_run_btn.configure(state=tk.NORMAL)
-                    self.py_stop_btn.configure(state=tk.DISABLED)
+                    self.pyc.py_run_btn.configure(state=tk.NORMAL)
+                    self.pyc.py_stop_btn.configure(state=tk.DISABLED)
                     self._log("[通用计算] " + ("成功" if res.get("ok") else "出错"))
                 elif kind == "homoclinic":
                     _, figs, txt = msg
-                    self._set_hc_result(txt)
+                    self.homo.set_result(txt)
                     self._set_running(False)
-                    self.hc_run_btn.configure(state=tk.NORMAL)
+                    self.homo.hc_run_btn.configure(state=tk.NORMAL)
                     self._log("[同宿/异宿轨检测] " + (txt.splitlines()[0]
                                                      if txt else ""))
                 elif kind == "dde":
                     _, figs, txt = msg
-                    self._set_dde_result(txt)
+                    self.homo.set_dde_result(txt)
                     if figs:
                         self._append_cx_figs(figs)
                     self._set_running(False)
                     for b in ("dde_cont_btn", "dde_int_btn",
                               "dde_roots_btn"):
-                        btn = getattr(self, b, None)
+                        btn = getattr(self.homo, b, None)
                         if btn is not None:
                             btn.configure(state=tk.NORMAL)
                     self.prog["value"] = 100
@@ -5241,13 +1890,13 @@ class App(tk.Tk):
                                              if txt else ""))
                 elif kind == "pde":
                     _, figs, txt = msg
-                    self._set_pde_result(txt)
+                    self.homo.set_pde_result(txt)
                     if figs:
                         self._append_cx_figs(figs)
                     self._set_running(False)
                     for b in ("pde_eq_btn", "pde_cont_btn",
                               "pde_ts_btn"):
-                        btn = getattr(self, b, None)
+                        btn = getattr(self.homo, b, None)
                         if btn is not None:
                             btn.configure(state=tk.NORMAL)
                     self.prog["value"] = 100
@@ -5319,7 +1968,7 @@ class App(tk.Tk):
         if size:
             fig.set_size_inches(*size)
         try:
-            fig.savefig(path, dpi=int(self.dpi_var.get()), facecolor="white")
+            fig.savefig(path, dpi=int(self.sys.dpi_var.get()), facecolor="white")
             self._log(f"[另存] {path}")
         except Exception as exc:
             messagebox.showerror("保存失败", str(exc))
@@ -5345,14 +1994,14 @@ class App(tk.Tk):
         if not self.figs:
             messagebox.showinfo("提示", "当前还没有图片, 请先运行分析。")
             return
-        init = self.outdir_var.get().strip() or DEFAULT_OUTDIR
+        init = self.analysis.outdir_var.get().strip() or self.analysis.DEFAULT_OUTDIR
         d = filedialog.askdirectory(
             title="选择保存所有图片的文件夹",
             initialdir=init if os.path.isdir(init) else None)
         if not d:
             return
         try:
-            dpi = int(self.dpi_var.get())
+            dpi = int(self.sys.dpi_var.get())
         except Exception:
             dpi = 300
         size = self._fig_size_inch()
@@ -5389,9 +2038,9 @@ class App(tk.Tk):
             self._open_folder(d)
 
     def on_pick_outdir(self):
-        d = filedialog.askdirectory(initialdir=self.outdir_var.get())
+        d = filedialog.askdirectory(initialdir=self.analysis.outdir_var.get())
         if d:
-            self.outdir_var.set(d)
+            self.analysis.outdir_var.set(d)
 
     def _open_folder(self, d):
         try:
@@ -5400,7 +2049,7 @@ class App(tk.Tk):
             self._log(f"文件夹: {d}")
 
     def open_outdir(self):
-        d = self.outdir_var.get().strip() or DEFAULT_OUTDIR
+        d = self.analysis.outdir_var.get().strip() or self.analysis.DEFAULT_OUTDIR
         if not os.path.isdir(d):
             os.makedirs(d, exist_ok=True)
         self._open_folder(d)
@@ -5576,12 +2225,12 @@ class App(tk.Tk):
         """扩展分析(作图菜单)的单运行: 只勾选指定的一项再运行"""
         if not self._require_idle():
             return
-        flags = {"time": self.do_time, "phase2d": self.do_phase2d,
-                 "phase3d": self.do_phase3d, "poincare": self.do_poincare,
-                 "bifurcation": self.do_bifurcation,
-                 "lyapunov": self.do_lyapunov,
-                 "power": self.do_power, "basin": self.do_basin,
-                 "scan2d": self.do_scan2d, "boxdim": self.do_boxdim}
+        flags = {"time": self.analysis.do_time, "phase2d": self.analysis.do_phase2d,
+                 "phase3d": self.analysis.do_phase3d, "poincare": self.analysis.do_poincare,
+                 "bifurcation": self.analysis.do_bifurcation,
+                 "lyapunov": self.analysis.do_lyapunov,
+                 "power": self.ext.do_power, "basin": self.ext.do_basin,
+                 "scan2d": self.ext.do_scan2d, "boxdim": self.ext.do_boxdim}
         if kind not in flags:
             return
         for k, v in flags.items():
@@ -5596,416 +2245,25 @@ class App(tk.Tk):
     # ==================================================================
     # 通用计算页签（Python 交互计算台）
     # ==================================================================
-    PY_CODE_FONT = ("Consolas", 10)
-    PY_OUT_FONT = ("Consolas", 10)
 
-    def _build_pyconsole_tab(self, nb):
-        """构建「通用计算」页签: 左侧代码编辑区 + 右侧两列功能按钮。
 
-        布局刻意做成"代码占主、按钮占辅": 代码区权重 3、按钮区权重 1。
-        按钮与 pyconsole.button_defs() 一一对应, 点击即把该功能的模板
-        插入光标处(Shift+点击 直接运行)。
-        """
-        from dynanasys import pyconsole as _pc
 
-        f = ttk.Frame(nb, padding=6)
-        nb.add(f, text="通用计算")
-        self.pyconsole_tab = f
-        self._py_session = None      # 懒建: 首次运行脚本时才建, 避免拖慢启动
-        self._py_file_path = None
 
-        ttk.Label(
-            f,
-            text="Python 通用计算窗口：支持标准库与已装的科学计算库"
-                 "（numpy / scipy / sympy / matplotlib 等）。"
-                 "运行产生的图不另开窗口，会并入右侧「分析结果 (点击查看)」列表。"
-                 "  快捷键：Ctrl+Enter 运行选中行，Ctrl+Shift+Enter 运行全部。",
-            foreground="#555", justify=tk.LEFT, wraplength=900
-        ).pack(anchor=tk.W, pady=(0, 6))
 
-        split = ttk.PanedWindow(f, orient=tk.HORIZONTAL)
-        split.pack(fill=tk.BOTH, expand=True)
 
-        # ---------------- 左：代码编辑 ----------------
-        left = ttk.Frame(split, padding=(0, 0, 6, 0))
-        split.add(left, weight=3)
 
-        bar = ttk.Frame(left)
-        bar.pack(fill=tk.X, pady=(0, 4))
-        self.py_run_btn = ttk.Button(bar, text="▶ 运行全部 (Ctrl+Shift+Enter)",
-                                     width=26, command=self.py_run_all)
-        self.py_run_btn.pack(side=tk.LEFT)
-        ttk.Button(bar, text="运行选中行", width=12,
-                   command=self.py_run_selection).pack(side=tk.LEFT, padx=(4, 0))
-        self.py_stop_btn = ttk.Button(bar, text="■ 中止", width=8,
-                                      state=tk.DISABLED, command=self.py_stop)
-        self.py_stop_btn.pack(side=tk.LEFT, padx=(4, 0))
-        ttk.Button(bar, text="清空输出", width=9,
-                   command=self.py_clear_output).pack(side=tk.LEFT, padx=(12, 0))
-        ttk.Button(bar, text="重置会话", width=9,
-                   command=self.py_reset_session).pack(side=tk.LEFT, padx=(4, 0))
-        self.py_file_lbl = ttk.Label(bar, text="(未保存的脚本)",
-                                     foreground="#1565c0")
-        self.py_file_lbl.pack(side=tk.RIGHT)
 
-        code_wrap = ttk.Frame(left)
-        code_wrap.pack(fill=tk.BOTH, expand=True)
-        csb = ttk.Scrollbar(code_wrap, orient=tk.VERTICAL)
-        self.py_code = tk.Text(code_wrap, height=22, font=self.PY_CODE_FONT,
-                               wrap=tk.NONE, undo=True, yscrollcommand=csb.set,
-                               insertbackground="#000000")
-        csb.configure(command=self.py_code.yview)
-        self.py_code.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        csb.pack(side=tk.RIGHT, fill=tk.Y)
-        self.py_code.bind("<Control-Return>", lambda e: self.py_run_selection())
-        self.py_code.bind("<Control-Shift-Return>", lambda e: self.py_run_all())
-        self.py_code.edit_modified(False)
-        self.py_code.bind("<<Modified>>", self._py_on_modified)
 
-        ttk.Label(left, text="输出 (stdout / stderr / 异常):").pack(
-            anchor=tk.W, pady=(6, 2))
-        out_wrap = ttk.Frame(left)
-        out_wrap.pack(fill=tk.BOTH, expand=False)
-        osb = ttk.Scrollbar(out_wrap, orient=tk.VERTICAL)
-        self.py_out = tk.Text(out_wrap, height=10, font=self.PY_OUT_FONT,
-                              wrap=tk.NONE, state=tk.DISABLED,
-                              yscrollcommand=osb.set)
-        osb.configure(command=self.py_out.yview)
-        self.py_out.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
-        osb.pack(side=tk.RIGHT, fill=tk.Y)
 
-        # ---------------- 右：功能按钮（两列） ----------------
-        right = ttk.Frame(split, padding=(6, 0, 0, 0))
-        split.add(right, weight=1)
-        ttk.Label(right, text="功能按钮",
-                  foreground="#555").pack(anchor=tk.W)
-        ttk.Label(right, text="单击插入模板 / Shift+单击 直接运行",
-                  foreground="#888").pack(anchor=tk.W, pady=(0, 4))
 
-        btn_wrap = ttk.Frame(right)
-        btn_wrap.pack(fill=tk.BOTH, expand=True)
-        cols = 2
-        for c in range(cols):
-            btn_wrap.columnconfigure(c, weight=1, uniform="pybtn")
 
-        # 按钮可用性探测放到「首次切入本页」时再做, 避免把 17 次 import
-        # 探测算进主界面启动耗时。
-        self._py_btn_state = None
-        self._py_btn_probing = False
-        self.py_btn_lbl = ttk.Label(btn_wrap, text=f"共 {len(_pc.button_defs())} 项",
-                                    foreground="#2e7d32")
-        self.py_btn_lbl.grid(row=0, column=0, columnspan=cols,
-                             sticky=tk.W, pady=(0, 4))
 
-        self.py_buttons = {}
-        for i, (name, _mod, _tpl, tip) in enumerate(_pc.button_defs()):
-            r = 1 + i // cols
-            c = i % cols
-            # 先一律按"可用"外观建出来, 探测完再统一刷新配色
-            b = tk.Button(
-                btn_wrap, text=name, relief=tk.RAISED, bd=1,
-                font=("Consolas", 9, "bold"),
-                bg="#cfe3f7", fg="#0d3b66",
-                activebackground="#b5d4ee",
-                command=lambda n=name, ins=False: self.py_insert_template(n, ins),
-                width=15)
-            b.grid(row=r, column=c, sticky=tk.EW, padx=(0, 3), pady=1)
-            self._py_tip(b, tip)
-            b.bind("<Shift-Button-1>",
-                   lambda e, n=name: self.py_insert_template(n, True))
-            self.py_buttons[name] = b
 
-        # 用户切到本页时才探测(空闲期做, 不阻塞启动)
-        nb.bind("<<NotebookTabChanged>>", self._py_on_tab_shown, add="+")
 
-        self.py_code.insert("1.0", self._py_default_snippet())
-        self.py_code.edit_modified(False)
 
-    @staticmethod
-    def _py_tip(widget, text):
-        """极简 tooltip: 悬停 1 秒后弹出, 移开即消失（不引第三方 tooltip 库）。"""
-        tip_win = {"w": None, "after": None}
 
-        def show(_e=None):
-            hide()
-            def _show():
-                try:
-                    x = widget.winfo_rootx() + 12
-                    y = widget.winfo_rooty() + widget.winfo_height() + 2
-                    win = tk.Toplevel(widget)
-                    win.wm_overrideredirect(True)
-                    win.wm_geometry(f"+{x}+{y}")
-                    tk.Label(win, text=text, justify=tk.LEFT, wraplength=260,
-                             background="#ffffe0", relief=tk.SOLID, bd=1,
-                             font=("Microsoft YaHei", 9),
-                             padx=6, pady=3).pack()
-                    tip_win["w"] = win
-                except Exception:
-                    pass
-            tip_win["after"] = widget.after(900, _show)
 
-        def hide(_e=None):
-            if tip_win["after"]:
-                try:
-                    widget.after_cancel(tip_win["after"])
-                except Exception:
-                    pass
-                tip_win["after"] = None
-            if tip_win["w"]:
-                try:
-                    tip_win["w"].destroy()
-                except Exception:
-                    pass
-                tip_win["w"] = None
 
-        widget.bind("<Enter>", show, add="+")
-        widget.bind("<Leave>", hide, add="+")
-
-    @staticmethod
-    def _py_default_snippet():
-        return (
-            "# ===== 通用计算 · DynAnaSys =====\n"
-            "# 支持全部 Python 功能；下列名字已预置, 可直接用:\n"
-            "#   np / numpy  数值计算        sp / sympy  符号计算\n"
-            "#   plt         绘图            integrate / linalg / optimize / signal\n"
-            "#   pi  e  inf  nan            console    (console.stopped 可用于中断)\n"
-            "#\n"
-            "# 画出的图会自动出现在右侧「分析结果 (点击查看)」列表中。\n"
-            "\n"
-            "import numpy as np\n"
-            "import matplotlib.pyplot as plt\n"
-            "\n"
-            "x = np.linspace(0, 4*np.pi, 400)\n"
-            "plt.plot(x, np.sin(x), label='sin x')\n"
-            "plt.plot(x, np.cos(x), label='cos x')\n"
-            "plt.xlabel('x'); plt.ylabel('y'); plt.legend(); plt.grid(True)\n"
-            "plt.suptitle('示例曲线')\n"
-            "plt.show()\n"
-            "print('hello, 通用计算')\n")
-
-    # ------------------------------------------------------------------
-    # 通用计算：模板插入 / 运行 / 输出
-    # ------------------------------------------------------------------
-    def _py_ensure_session(self):
-        """懒建计算会话(首次真正使用时)。启动阶段不建, 免得预载科学库。"""
-        if getattr(self, "_py_session", None) is None:
-            from dynanasys import pyconsole as _pc
-            self._py_session = _pc.PySession()
-        return self._py_session
-
-    def _py_on_tab_shown(self, _event=None):
-        """切到「通用计算」页时才探测按钮可用性(只做一次)。
-
-        ⚠ 后台线程**绝不能**直接调 self.after()/任何 Tk 方法 —— Tk 不是线程
-        安全的, Windows 上会在主线程处理 Tcl 事件时直接闪退。故这里与本项目
-        其余计算一致: 线程只往 msgq 投递, 由主线程 _poll 统一消费。
-        """
-        if getattr(self, "_py_btn_state", None) is not None:
-            return
-        if getattr(self, "_py_btn_probing", False):
-            return                      # 防重入: 探测期间再切页不再起新线程
-        try:
-            if self.nb.select() != str(self.pyconsole_tab):
-                return
-        except Exception:
-            return
-        from dynanasys import pyconsole as _pc
-
-        self._py_btn_probing = True
-
-        def work():
-            try:
-                state = _pc.button_state()
-            except Exception:
-                state = {}
-            self.msgq.put(("pybtnstate", state))
-
-        threading.Thread(target=work, daemon=True).start()
-
-    def _py_apply_btn_state(self, state):
-        """把探测结果刷到按钮配色与说明上(主线程执行)。"""
-        self._py_btn_state = state
-        avail = sum(1 for v in state.values() if v[0])
-        try:
-            self.py_btn_lbl.configure(text=f"共 {len(state)} 项 · 本机可用 {avail} 项")
-        except Exception:
-            pass
-        for name, b in (getattr(self, "py_buttons", {}) or {}).items():
-            ok, _tip = state.get(name, (True, ""))
-            try:
-                b.configure(bg="#cfe3f7" if ok else "#e8e8e8",
-                            fg="#0d3b66" if ok else "#8a8a8a")
-            except Exception:
-                pass
-
-    def py_insert_template(self, name, run_now=False):
-        """把某按钮对应的模板插入光标处; run_now=True 时插入后立即运行。"""
-        from dynanasys import pyconsole as _pc
-        tpl = next((t for n, _m, t, _ti in _pc.button_defs() if n == name), None)
-        if tpl is None:
-            return
-        self.py_code.insert(tk.INSERT, tpl.strip("\n") + "\n\n")
-        self.py_code.edit_modified(True)
-        self.py_code.see(tk.INSERT)
-        if run_now:
-            self.py_run_all()
-
-    def py_run_all(self, _event=None):
-        code = self.py_code.get("1.0", tk.END)
-        if not code.strip():
-            self._py_write("（脚本为空）")
-            return
-        self._py_dispatch(code)
-
-    def py_run_selection(self, _event=None):
-        """运行当前选中行; 若无选中, 则运行光标所在那一行(自动带缩进)。"""
-        try:
-            sel = self.py_code.get(tk.SEL_FIRST, tk.SEL_LAST)
-        except Exception:
-            sel = ""
-        if not sel.strip():
-            idx = self.py_code.index(tk.INSERT)
-            line = int(idx.split(".")[0])
-            start = f"{line}.0"
-            end = f"{line}.end"
-            sel = self.py_code.get(start, end)
-            indent = self.py_code.get(start, f"{line}.0")
-            sel = indent + sel.lstrip()
-        self._py_dispatch(sel)
-
-    def _py_dispatch(self, code):
-        """后台线程执行代码, 结果回主线程显示。"""
-        if not self._require_idle():
-            return
-        from dynanasys import pyconsole as _pc
-        session = self._py_ensure_session()
-
-        def work():
-            try:
-                res = _pc.run_code(session, code)
-            except Exception:
-                import traceback
-                res = {"stdout": "", "stderr": "", "ok": False,
-                       "error": traceback.format_exc(limit=6),
-                       "figs": [], "interrupted": False, "vars": 0}
-            self.msgq.put(("pyconsole", res))
-
-        self._set_running(True)
-        self.py_run_btn.configure(state=tk.DISABLED)
-        self.py_stop_btn.configure(state=tk.NORMAL)
-        self._py_write("▶ 运行中 …\n")
-        self.worker = threading.Thread(target=work, daemon=True)
-        self.worker.start()
-
-    def py_stop(self):
-        s = getattr(self, "_py_session", None)
-        if s is not None:
-            s.request_stop()
-        self._py_write("（已请求中止；请在脚本循环里检查 console.stopped）\n")
-
-    def py_clear_output(self):
-        self.py_out.configure(state=tk.NORMAL)
-        self.py_out.delete("1.0", tk.END)
-        self.py_out.configure(state=tk.DISABLED)
-
-    def py_reset_session(self):
-        self._py_ensure_session().reset()
-        self._py_write("会话已重置（命名空间回到初始预置库）\n")
-
-    def _py_write(self, text):
-        self.py_out.configure(state=tk.NORMAL)
-        self.py_out.insert(tk.END, text)
-        self.py_out.see(tk.END)
-        self.py_out.configure(state=tk.DISABLED)
-
-    def _py_on_modified(self, _event=None):
-        """内容改动 -> 文件标题标 *; 同时把 Ctrl+S 导向脚本保存。"""
-        if not self.py_code.edit_modified():
-            return
-        if self._py_file_path:
-            base = os.path.basename(self._py_file_path)
-            self.py_file_lbl.configure(text=("● " if self._py_file_path else "") + base)
-        else:
-            self.py_file_lbl.configure(text="(未保存的脚本) *")
-
-    # ------------------------------------------------------------------
-    # 通用计算：py 文件的 新建 / 打开 / 保存 / 另存为
-    # ------------------------------------------------------------------
-    def py_file_new(self):
-        if not self._require_idle():
-            return
-        self.py_code.delete("1.0", tk.END)
-        self.py_code.insert("1.0", self._py_default_snippet())
-        self.py_code.edit_reset()
-        self.py_code.edit_modified(False)
-        self._py_file_path = None
-        self.py_file_lbl.configure(text="(未保存的脚本)")
-        self.py_clear_output()
-        self._py_write("已新建脚本\n")
-
-    def py_file_open(self):
-        if not self._require_idle():
-            return
-        path = filedialog.askopenfilename(
-            title="打开 Python 脚本",
-            initialdir=_example_dir(),
-            filetypes=[("Python 脚本", "*.py"),
-                       ("所有文件", "*.*")])
-        if not path:
-            return
-        try:
-            with open(path, "r", encoding="utf-8") as fh:
-                text = fh.read()
-        except Exception as exc:
-            messagebox.showerror("打开失败", f"无法读取文件:\n{exc}")
-            return
-        self.py_code.delete("1.0", tk.END)
-        self.py_code.insert("1.0", text)
-        self.py_code.edit_reset()
-        self.py_code.edit_modified(False)
-        self._py_file_path = path
-        self.py_file_lbl.configure(text=os.path.basename(path))
-        self._log(f"[通用计算] 已打开: {path}")
-
-    def py_file_save(self):
-        if not self._require_idle():
-            return
-        if not self._py_file_path:
-            self.py_file_save_as()
-            return
-        try:
-            with open(self._py_file_path, "w", encoding="utf-8",
-                      newline="\n") as fh:
-                fh.write(self.py_code.get("1.0", tk.END))
-        except Exception as exc:
-            messagebox.showerror("保存失败", str(exc))
-            return
-        self.py_code.edit_modified(False)
-        self.py_file_lbl.configure(text=os.path.basename(self._py_file_path))
-        self._log(f"[通用计算] 已保存: {self._py_file_path}")
-
-    def py_file_save_as(self):
-        if not self._require_idle():
-            return
-        path = filedialog.asksaveasfilename(
-            title="另存为 Python 脚本",
-            initialdir=_example_dir(),
-            initialfile="script.py",
-            defaultextension=".py",
-            filetypes=[("Python 脚本", "*.py"),
-                       ("所有文件", "*.*")])
-        if not path:
-            return
-        try:
-            with open(path, "w", encoding="utf-8", newline="\n") as fh:
-                fh.write(self.py_code.get("1.0", tk.END))
-        except Exception as exc:
-            messagebox.showerror("保存失败", str(exc))
-            return
-        self.py_code.edit_modified(False)
-        self._py_file_path = path
-        self.py_file_lbl.configure(text=os.path.basename(path))
-        self._log(f"[通用计算] 已保存: {path}")
 
     # ==================================================================
     # 主界面菜单栏 (文件 / 编辑 / 计算 / 作图 / 帮助)
@@ -6034,15 +2292,15 @@ class App(tk.Tk):
         m_file.add_separator()
         m_py = tk.Menu(m_file, tearoff=0, font=self.MENU_FONT)
         m_py.add_command(label="新建 py 文件", accelerator="Ctrl+Alt+N",
-                         command=self.py_file_new)
+                         command=lambda _m="py_file_new": self.pyc.file_new())
         m_py.add_command(label="打开 py 文件…", accelerator="Ctrl+Alt+O",
-                         command=self.py_file_open)
+                         command=lambda _m="py_file_open": self.pyc.file_open())
         m_py.add_separator()
         m_py.add_command(label="保存 py 文件", accelerator="Ctrl+Alt+S",
-                         command=self.py_file_save)
+                         command=lambda _m="py_file_save": self.pyc.file_save())
         m_py.add_command(label="另存为 py 文件…",
                          accelerator="Ctrl+Alt+Shift+S",
-                         command=self.py_file_save_as)
+                         command=lambda _m="py_file_save_as": self.pyc.file_save_as())
         m_file.add_cascade(label="Python 脚本", menu=m_py)
         m_file.add_separator()
         m_file.add_command(label="退出", accelerator="Ctrl+Q",
@@ -6184,13 +2442,13 @@ class App(tk.Tk):
             return
         self._sys_file_path = None
         self._sync_preset_entry()
-        self.eq_text.delete("1.0", tk.END)
-        self.var_var.set("x, y, z")
-        self.alpha_var.set("1")
-        self.ic_text.delete("1.0", tk.END)
-        self.ic_text.insert("1.0", "1, 1, 1")
-        self.note_text.delete("1.0", tk.END)
-        for w in self.param_frame.winfo_children():
+        self.sys.eq_text.delete("1.0", tk.END)
+        self.sys.var_var.set("x, y, z")
+        self.sys.alpha_var.set("1")
+        self.sys.ic_text.delete("1.0", tk.END)
+        self.sys.ic_text.insert("1.0", "1, 1, 1")
+        self.sys.note_text.delete("1.0", tk.END)
+        for w in self.sys.param_frame.winfo_children():
             w.destroy()
         self.param_vars = {}
         self.system = None
@@ -6259,24 +2517,24 @@ class App(tk.Tk):
         except Exception as exc:
             messagebox.showerror("打开失败", f"无法读取文件:\n{exc}")
             return False
-        self.eq_text.delete("1.0", tk.END)
-        self.eq_text.insert("1.0", "\n".join(eqs))
+        self.sys.eq_text.delete("1.0", tk.END)
+        self.sys.eq_text.insert("1.0", "\n".join(eqs))
         if varnames:
-            self.var_var.set(varnames)
+            self.sys.var_var.set(varnames)
         if alpha:
-            self.alpha_var.set(alpha)
+            self.sys.alpha_var.set(alpha)
         self.on_identify(keep_values=False)
         for k, v in params.items():
             if k in self.param_vars:
                 self.param_vars[k].set(v)
         if ics:
-            self.ic_text.delete("1.0", tk.END)
-            self.ic_text.insert("1.0", ics)
+            self.sys.ic_text.delete("1.0", tk.END)
+            self.sys.ic_text.insert("1.0", ics)
         if t_end:
             # 换系统即视为重置绘图区间: 终点重新跟随新的积分时长
-            self._plot_t1_manual = False
-            self.plot_t0_var.set("")
-            self.t_end_var.set(t_end)
+            self.sys._plot_t1_manual = False
+            self.sys.plot_t0_var.set("")
+            self.sys.t_end_var.set(t_end)
         self._sys_file_path = path
         # 文件格式兼容: .dde/.pde 在缺少对应内核的版本仅可查看定义
         _ext = os.path.splitext(path)[1].lower()
@@ -6314,14 +2572,14 @@ class App(tk.Tk):
         return {
             "app": "DynAnaSys", "format": "dses/1",
             "version": _appver,
-            "variables": self.var_var.get().strip(),
-            "alpha": self.alpha_var.get().strip(),
+            "variables": self.sys.var_var.get().strip(),
+            "alpha": self.sys.alpha_var.get().strip(),
             "equations": eqs,
             "params": {k: v.get().strip()
                        for k, v in self.param_vars.items()},
             "ic": [s.strip() for s in
-                   self.ic_text.get("1.0", tk.END).split(",") if s.strip()],
-            "t_end": self.t_end_var.get().strip(),
+                   self.sys.ic_text.get("1.0", tk.END).split(",") if s.strip()],
+            "t_end": self.sys.t_end_var.get().strip(),
             "preset": self.preset_var.get(),
             "toggles": toggles,
         }
@@ -6363,17 +2621,17 @@ class App(tk.Tk):
             state = json.load(open(path, encoding="utf-8"))
             if state.get("app") != "DynAnaSys" or state.get("format") != "dses/1":
                 raise ValueError("不是有效的 DynAnaSys 会话文件")
-            self.var_var.set(state.get("variables", ""))
+            self.sys.var_var.set(state.get("variables", ""))
             a = state.get("alpha", "1")
-            self.alpha_var.set(a if a else "1")
-            self.eq_text.delete("1.0", tk.END)
-            self.eq_text.insert("1.0", "\n".join(state.get("equations", [])))
+            self.sys.alpha_var.set(a if a else "1")
+            self.sys.eq_text.delete("1.0", tk.END)
+            self.sys.eq_text.insert("1.0", "\n".join(state.get("equations", [])))
             self.preset_var.set(state.get("preset", ""))
             self._rebuild_param_entries(
                 list(state.get("params", {}).keys()), state.get("params", {}))
-            self.ic_text.delete("1.0", tk.END)
-            self.ic_text.insert("1.0", ", ".join(state.get("ic", [])))
-            self.t_end_var.set(str(state.get("t_end", "300")))
+            self.sys.ic_text.delete("1.0", tk.END)
+            self.sys.ic_text.insert("1.0", ", ".join(state.get("ic", [])))
+            self.sys.t_end_var.set(str(state.get("t_end", "300")))
             for t, val in state.get("toggles", {}).items():
                 v = getattr(self, t, None)
                 if v is not None:
@@ -6391,8 +2649,8 @@ class App(tk.Tk):
             raise ValueError("方程为空, 无可保存内容")
         with open(path, "w", encoding="utf-8") as fh:
             fh.write("# 动力系统定义 (dynanasys)\n")
-            fh.write(f"# 变量: {self.var_var.get().strip()}\n")
-            a_txt = self.alpha_var.get().strip()
+            fh.write(f"# 变量: {self.sys.var_var.get().strip()}\n")
+            a_txt = self.sys.alpha_var.get().strip()
             if a_txt:
                 try:
                     if abs(float(a_txt) - 1.0) > 1e-12:
@@ -6405,10 +2663,10 @@ class App(tk.Tk):
                 kv = ", ".join(f"{k}={v.get().strip()}"
                                for k, v in self.param_vars.items())
                 fh.write(f"# 参数: {kv}\n")
-            ic = self.ic_text.get("1.0", tk.END).strip()
+            ic = self.sys.ic_text.get("1.0", tk.END).strip()
             if ic:
                 fh.write(f"# 初值: {ic.splitlines()[0].strip()}\n")
-            fh.write(f"# 积分时长: {self.t_end_var.get().strip()}\n")
+            fh.write(f"# 积分时长: {self.sys.t_end_var.get().strip()}\n")
 
     def on_file_save(self):
         if not self._require_idle():
@@ -6587,7 +2845,7 @@ class App(tk.Tk):
             messagebox.showwarning("提示", str(exc))
             return
         try:
-            alpha = float(self.alpha_var.get().strip() or 1.0)
+            alpha = float(self.sys.alpha_var.get().strip() or 1.0)
         except ValueError:
             messagebox.showerror("错误", "阶数 α 取值不合法")
             return
@@ -6650,7 +2908,7 @@ class App(tk.Tk):
 
     def on_menu_le_fixed(self):
         self.nb.select(5)             # 切到「稳定性分析」页 (定点 LE 已迁至此)
-        self.on_basic_le_fixed()
+        self.basic.le_fixed()
 
     def on_menu_ky(self, inline=False):
         """计算菜单: 由当前参数/初值的单点 Lyapunov 谱算 Kaplan-Yorke 维数
@@ -6711,10 +2969,10 @@ class App(tk.Tk):
     def _run_single(self, kind):
         if not self._require_idle():
             return
-        flags = {"time": self.do_time, "phase2d": self.do_phase2d,
-                 "phase3d": self.do_phase3d, "poincare": self.do_poincare,
-                 "bifurcation": self.do_bifurcation,
-                 "lyapunov": self.do_lyapunov}
+        flags = {"time": self.analysis.do_time, "phase2d": self.analysis.do_phase2d,
+                 "phase3d": self.analysis.do_phase3d, "poincare": self.analysis.do_poincare,
+                 "bifurcation": self.analysis.do_bifurcation,
+                 "lyapunov": self.analysis.do_lyapunov}
         if kind not in flags:
             return
         for k, v in flags.items():
@@ -6800,10 +3058,7 @@ class App(tk.Tk):
             "(Kaplan-Yorke 维数随谱算出, 不单独成图;\n"
             "亦可用『计算 → Kaplan-Yorke 维数』单独计算)\n"
             "支持分数阶 2-6 维系统 (Caputo PECE, 0<α≤1) 的\n"
-            "时序/相图/α 分岔/Matignon 稳定性分析\n"
-            "支持随机系统 2-6 维 (SDE, Itô/Stratonovich) 的\n"
-            "时序/相图(MC 系综)/随机庞加莱/随机分岔/\n"
-            "对数 Lyapunov 指数\n\n"
+            "时序/相图/α 分岔/Matignon 稳定性分析\n\n"
             f"Python {sys.version.split()[0]}   {accel}\n"
             "© 2026 动力系统课题组 杜争光")
 
@@ -7247,59 +3502,6 @@ def self_test(log_path=None):
         return f"四维 {d4.dim}D -> 三维投影 {len(figs)} 张: {names}"
 
     check("四维三维投影", _four_dim_figs)
-
-    # ---------- 3.0 新增: 随机动力系统(SDE) ----------
-    def _sde_kernel():
-        """随机内核 7 项解析标定(OU/几何BM/线性SDE 的矩、Itô-Stratonovich
-        转换、多通道稳态方差、对数 Lyapunov、平衡点)
-
-        注意 self_test 的 check() 契约: 返回 detail 字符串, 失败须 raise ——
-        check 只按"有没有抛异常"记 PASS/FAIL, 返回 falsy 值不会判失败。
-        """
-        from dynanasys import sde as _sde
-        n_ok, items = _sde.selftest(verbose=False)
-        detail = "; ".join(f"{'OK' if ok else 'FAIL'}·{name}"
-                           for ok, name, _ in items)
-        if n_ok != len(items):
-            bad = [(name, det) for ok, name, det in items if not ok]
-            raise RuntimeError(
-                f"随机内核仅 {n_ok}/{len(items)} 项通过: "
-                + "; ".join(f"[{n}] {d}" for n, d in bad))
-        return f"{n_ok}/{len(items)} 通过 | {detail}"
-
-    check("随机内核 SDE 解析标定", _sde_kernel)
-
-    def _sde_pipeline():
-        """随机系统全链路: 解析 -> 轨道 -> MC系综 -> 庞加莱 -> 对数LE -> 出图"""
-        from dynanasys import sde as _sde
-        from dynanasys.runner import AnalysisConfig, run_all_stochastic
-        import tempfile
-        sysm = _sde.StochasticSystem(
-            ["dx/dt = -x + sigma*dW",
-             "dy/dt = -y + sigma*y*dW"],
-            ["x", "y"], {"sigma": 0.4})
-        out = tempfile.mkdtemp(prefix="dynanasys_selftest_sde_")
-        cfg = AnalysisConfig(
-            ic_list=[[0.5, 0.5]], t_end=30.0, n_points=1500,
-            do_time=True, do_phase2d=True, do_phase3d=False,
-            do_poincare=True, do_bifurcation=False, do_lyapunov=True,
-            sd_method="em", sd_n_mc=6, sd_dt=0.01,
-            pc_t_trans=10.0, pc_t_win=30.0, pc_plane_var="x",
-            le_t_trans=5.0, le_t_win=60.0, le_dt=0.01,
-            outdir=out, save=True)
-        figs, rep, saved = run_all_stochastic(sysm, cfg, log=lambda *a: None)
-        n_files = len(os.listdir(out))
-        if len(figs) < 4:
-            raise RuntimeError(f"只产出 {len(figs)} 张图, 预期>=4")
-        if n_files < 8:
-            raise RuntimeError(f"只落盘 {n_files} 个文件, 预期>=8")
-        bad = [ln for ln in rep if "失败" in ln or "!!" in ln]
-        if bad:
-            raise RuntimeError("报告含失败项: " + "; ".join(bad[:3]))
-        return (f"{len(figs)} 张图 / {n_files} 个文件; "
-                f"2 维 MC系综 + 庞加莱 + 对数LE 全链路")
-
-    check("随机系统全链路 (SDE)", _sde_pipeline)
 
     # ---------- 汇总 ----------
     ok_n = sum(1 for _, v in results if v)
