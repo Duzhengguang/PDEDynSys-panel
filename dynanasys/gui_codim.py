@@ -49,12 +49,11 @@ class CodimPanel(Panel):
         ``getattr(self, "codim_run_btn", None)`` 在面板化之后是死代码 ——
         App 上根本没有这个属性, 取到 None, 按钮就永久卡在灰色不可用。
         """
-        try:
-            self.codim_run_btn.configure(state=tk.NORMAL)
-            self.codim_run2_btn.configure(state=tk.NORMAL)
-            self.cont_run_btn.configure(state=tk.NORMAL)
-        except Exception:  # noqa: BLE001  控件还没建
-            pass
+        # 逐个保护: 某个控件缺失时不能连累其它按钮的复原
+        for _b in ("codim_run_btn", "codim_run2_btn", "cont_run_btn"):
+            _btn = getattr(self, _b, None)
+            if _btn is not None:
+                _btn.configure(state=tk.NORMAL)
         self.set_result(text)
         if figs:
             self.app._append_cx_figs(figs)
@@ -338,8 +337,13 @@ class CodimPanel(Panel):
                 try:
                     rv = int(rec) if str(rec).lstrip("-").isdigit() \
                         else system.variables.index(rec)
-                except Exception:
-                    rv = 0
+                except ValueError:
+                    # ⚠️ 原来这里静默取 rv=0 ⇒ 统计了**另一个**变量,
+                    #    结论是错的但界面显示"完成"。上层已有
+                    #    `except ValueError → 弹窗`, 抛出来让用户看到。
+                    raise ValueError(
+                        f"记录变量 {rec!r} 不在系统变量 "
+                        f"{list(system.variables)} 中")
                 nmc = int(round(float(self.a2_nmc_var.get())))
                 if nmc < 100:
                     raise ValueError("P·MC 数至少为 100")
