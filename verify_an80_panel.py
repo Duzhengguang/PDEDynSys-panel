@@ -28,7 +28,9 @@ OWN_WIDGETS = ("bf_color2_var", "bf_color_var", "bf_marker2_var",
                "bf_size2_var", "cb_fast", "do_bifurcation", "do_lyapunov",
                "do_phase2d", "do_phase3d", "do_poincare", "do_time",
                "outdir_var", "pc_color_var", "phase3d_spec_var", "save_var",
-               "share_limits_var")
+               "share_limits_var",
+               # v4.21.0: 时序图显示三参数随控件迁至本页
+               "plot_t0_var", "plot_t1_var", "ts_ypad_var")
 GRID_WIDGETS = (
     "bf_dt_var", "bf_marker_cb", "bf_marker_var", "bf_method_cb",
     "bf_method_var", "bf_mode_cb", "bf_mode_var", "bf_param_cb",
