@@ -46,7 +46,7 @@
 </head>
 <body>
 <div class="page">
-<div class="meta">DynAnaSys 系列 · 生成于 v4.40.12（源文件 用户手册.md）</div>
+<div class="meta">DynAnaSys 系列 · 生成于 v4.40.13（源文件 用户手册.md）</div>
 <!-- DynAnaSys 系列概述（自动插入） -->
 
 <h2>DynAnaSys 系列概述</h2>
@@ -62,7 +62,7 @@
 <p>此外，每条产品线另有一个重构面板版（仓库名带 <code>-panel</code> 后缀，如 <code>ODEDynSys-panel</code>），其功能与对应官方版完全一致，仅界面组织方式不同，二者各自独立演进。</p>
 <h1>PDEDynSys 4.0 用户手册</h1>
 <blockquote>
-<p><strong>版本</strong> v4.40.12 ｜ <strong>定位</strong> 时滞（DDE）+ 偏微分（PDE）扩展版 —— 功能最全 ｜ <strong>日期</strong> 2026-11-09</p>
+<p><strong>版本</strong> v4.40.13 ｜ <strong>定位</strong> 时滞（DDE）+ 偏微分（PDE）扩展版 —— 功能最全 ｜ <strong>日期</strong> 2026-11-09</p>
 <p>本版是 <strong>3.0 分数阶+随机</strong> 的超集，四类系统<strong>全集</strong>：
 整数阶 ODE + Caputo 分数阶 FDE + 随机 SDE + <strong>时滞 DDE</strong> + <strong>偏微分 PDE-lite</strong>。
 新增 DDE 特征根与时滞分岔、PDE 线法离散与平衡点延拓。
@@ -363,7 +363,7 @@ atan asin acos atan2 floor ceil heaviside max min
 <h4>Kaplan-Yorke 维数</h4>
 <p>用当前参数与初值的单点谱算 D_KY（LE 谱累积和线性插值）：<strong>非整数即分形吸引子</strong>。3 维混沌系统典型值 2.0–2.1，超混沌系统可大于 3。</p>
 <blockquote>
-<p><strong>分数阶 / 随机注意</strong>：分数阶（α&lt;1）现在也能算 LE 谱——选中「分数阶」建模后，统一入口自动切换为 Caputo PECE + 变分方程 <code>D<sup>α</sup>Φ = J(x)Φ</code> + 分段重启 QR（见 §4.3）。注意分数阶 LE 是<strong>有限时间</strong>指数，收缩方向渐近 LE → 0，<strong>散度自检 ΣL = −div 不严格成立</strong>，与整数阶不同。整数阶那套「ΣL=⟨∇·F⟩」强自检仅对整数阶有效；分数阶快速判稳仍可用「计算 → 分数阶稳定性」（Matignon 判据与临界阶数 α*）。随机系统的 λ₁ 需多条噪声实现平均。</p>
+<p><strong>分数阶 / 随机注意</strong>：分数阶（α&lt;1）现在也能算 LE 谱——选中「分数阶」建模后，统一入口自动切换为 Caputo PECE + 变分方程 <code>D<sup>α</sup>Φ = J(x)Φ</code> + 全历史 Benettin QR 重标度（见 §4.3）。注意分数阶 LE 是<strong>有限时间</strong>指数，收缩方向渐近 LE → 0，<strong>Liouville 强自检 ΣL = ⟨∇·F⟩ 不适用</strong>，与整数阶不同。整数阶那套「ΣL=⟨∇·F⟩」强自检仅对整数阶有效；分数阶快速判稳仍可用「计算 → 分数阶稳定性」（Matignon 判据与临界阶数 α*）。随机系统的 λ₁ 需多条噪声实现平均。</p>
 </blockquote>
 <h3>4.4 周期性分析</h3>
 <p>三个引擎，分工明确：</p>
@@ -1415,7 +1415,7 @@ ODE / BVP / DDE / SDE / PDE 求解、符号计算、拉普拉斯变换、复 ODE
 <h3>Q13 Lyapunov 指数算出来不收敛 / ΣL 对不上散度</h3>
 <p>三条常规排查：① 加长积分时长（先看「收敛检验（随 T）」曲线是否走平）；② 减小步长；③ 确认瞬态已去掉。然后用「自动校验 Liouville（ΣL = ⟨∇·F⟩）」核对——对不上说明数值还不够。</p>
 <h3>Q14 分数阶版的 Lyapunov 指数为什么算不了</h3>
-<p>分数阶（α &lt; 1）LE 谱现已支持：统一入口自动切换为 Caputo PECE + Benettin 变分方程 + 分段重启 QR，并默认启用 Numba 整循环加速；判读临界点可设 <code>DYNANASYS_LE_ENGINE=numpy</code> 强制逐点等价路径复核。分数阶 LE 是有限时间指数，ΣL = −div 不严格成立。快速判稳仍可用「计算 → 分数阶稳定性」（Matignon 判据与临界阶数 α*）。</p>
+<p>分数阶（α &lt; 1）LE 谱现已支持：统一入口自动切换为 Caputo PECE + Benettin 变分方程 + 全历史 Benettin QR 重标度，并默认启用 Numba 整循环加速；判读临界点可设 <code>DYNANASYS_LE_ENGINE=numpy</code> 强制逐点等价路径复核。分数阶 LE 是有限时间指数，Liouville 强自检不适用。快速判稳仍可用「计算 → 分数阶稳定性」（Matignon 判据与临界阶数 α*）。</p>
 <h3>Q15 随机系统的 λ₁ 每次都不一样</h3>
 <p>正常现象——单条噪声实现的 λ₁ 会抖动。报告数值时请加长采样时长并做多次实现的平均；要完全复现请固定「特殊设置」里的随机种子。</p>
 <h3>Q16 时滞 / 偏微模块在哪</h3>
