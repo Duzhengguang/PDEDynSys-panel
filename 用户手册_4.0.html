@@ -46,7 +46,7 @@
 </head>
 <body>
 <div class="page">
-<div class="meta">DynAnaSys 系列 · 生成于 v4.40.11（源文件 用户手册.md）</div>
+<div class="meta">DynAnaSys 系列 · 生成于 v4.40.12（源文件 用户手册.md）</div>
 <!-- DynAnaSys 系列概述（自动插入） -->
 
 <h2>DynAnaSys 系列概述</h2>
@@ -62,7 +62,7 @@
 <p>此外，每条产品线另有一个重构面板版（仓库名带 <code>-panel</code> 后缀，如 <code>ODEDynSys-panel</code>），其功能与对应官方版完全一致，仅界面组织方式不同，二者各自独立演进。</p>
 <h1>PDEDynSys 4.0 用户手册</h1>
 <blockquote>
-<p><strong>版本</strong> v4.40.11 ｜ <strong>定位</strong> 时滞（DDE）+ 偏微分（PDE）扩展版 —— 功能最全 ｜ <strong>日期</strong> 2026-11-09</p>
+<p><strong>版本</strong> v4.40.12 ｜ <strong>定位</strong> 时滞（DDE）+ 偏微分（PDE）扩展版 —— 功能最全 ｜ <strong>日期</strong> 2026-11-09</p>
 <p>本版是 <strong>3.0 分数阶+随机</strong> 的超集，四类系统<strong>全集</strong>：
 整数阶 ODE + Caputo 分数阶 FDE + 随机 SDE + <strong>时滞 DDE</strong> + <strong>偏微分 PDE-lite</strong>。
 新增 DDE 特征根与时滞分岔、PDE 线法离散与平衡点延拓。
@@ -301,7 +301,7 @@ atan asin acos atan2 floor ceil heaviside max min
 <li><strong>时序图显示</strong>：「只画时间区间」形如 <code>50, 200</code>，只画这一段用来切掉瞬态，留空则画全程；「上下留白」按振幅倍数扩 y 轴范围，<code>0</code> = 现行自适应、负数 = 裁切放大细节。</li>
 <li><strong>三维投影 / 投影图坐标轴</strong>：「三维投影（留空=全部）」填 <code>x,y,z</code> 只出一张、填 <code>x,y,z; x,y,w</code> 出两张（分号分隔），4 维及以上可任选组合；「投影图坐标轴」默认各自自适应，也可固定为统一范围便于并列比较。</li>
 <li><strong>分岔图</strong>：「扫描参数 / 区间 / 步数」中步数 = 区间被分成的段数（实际点数 = 步数+1），越大边界越锐、越慢；「显示范围」形如 <code>2,3</code> 只裁坐标轴不动计算，想放大窗口不必重跑；「多初值」模式下每行初值各扫一遍全区间再叠加成一张图，用于揭示多稳区与迟滞。</li>
-<li><strong>Lyapunov 指数谱</strong>：耗时 ≈ 步数 ×（采样时长 / dt）；先用小步数（如 60）试跑确认形态，再加密到 300–600 步出终稿。<strong>分数阶 LE 谱已默认启用 Numba 整循环加速</strong>（默认口径实测约 1.3 分钟），无 numba 时自动回退；临界点精确复核设 <code>DYNANASYS_LE_ENGINE=numpy</code>。</li>
+<li><strong>Lyapunov 指数谱</strong>：耗时 ≈ 步数 ×（采样时长 / dt）；先用小步数（如 60）试跑确认形态，再加密到 300–600 步出终稿。<strong>分数阶 LE 谱已默认启用 Numba 整循环加速</strong>（默认重口径实测约 7.6 分钟；快速预览口径 t_trans=20 / t_win=60 / dt=0.01 约 4 秒），无 numba 时自动回退；临界点精确复核设 <code>DYNANASYS_LE_ENGINE=numpy</code>。</li>
 </ul>
 
 <h3>4.2 庞加莱截面（重点）</h3>
