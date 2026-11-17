@@ -62,7 +62,7 @@ class SystemPanel(Panel):
         self.alpha_entry.pack(side=tk.LEFT, padx=4)
         self.alpha_hint = ttk.Label(
             arow,
-            text="(1 = 整数阶; 0<α<1 为分数阶 Caputo 系统。也可直接在方程"
+            text="(1=整数阶; 0<α<1 为 Caputo+PECE; α 可填多个, 逗号分隔。也可直接在方程"
                  "左端写 D^0.9 x = ... / dx/dt^0.9 = ...)",
             foreground="#666")
         self.alpha_hint.pack(side=tk.LEFT)
