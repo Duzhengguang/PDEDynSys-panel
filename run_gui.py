@@ -1633,6 +1633,9 @@ class App(tk.Tk):
             boxdim_vars=(self.boxdim_vars_var.get().strip() or None),
             boxdim_n_sizes=i(self.boxdim_nsizes_var, 14),
             boxdim_sat_frac=f(self.boxdim_sat_var, 0.35),
+            predictor=("rectangle" if getattr(self.special, "sp_predictor_var", None)
+                       and "矩形" in self.special.sp_predictor_var.get()
+                       else "trapezoid"),
             sd_method=self.sys.sd_method_var.get() or "em",
             sd_n_mc=i(self.sys.sd_nmc_var, 20),
             sd_seed=i(self.sys.sd_seed_var, 20260101),
